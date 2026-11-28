@@ -271,7 +271,13 @@
   }
 
   const toggleHtml = (p, f, opts) => `<div class="rc-toggle" data-p="${Number(p.displayId)}" data-f="${f}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(val(p, f)) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-  const phoneInput = (p, ph) => `<input type="tel" class="rc-input" dir="ltr" data-p="${Number(p.displayId)}" data-f="phone" placeholder="${ph || '05xxxxxxxx'}" value="${esc(val(p, 'phone'))}">`;
+  // الحساب المُضاف لا يرى الأرقام الكاملة: إن كان للشخص رقم مسجَّل نُظهر آخر 4 أرقام كتلميح،
+  // والحقل الفارغ يعني «بدون تغيير» (لا يُمسح الرقم المحفوظ).
+  const ownerView = () => !window.AdminRole || window.AdminRole.isOwner();
+  const phoneHint = (p, ph) => (!ownerView() && p.phoneLast4 && !val(p, 'phone'))
+    ? `•••• ${esc(p.phoneLast4)} — اكتب للتغيير`
+    : (ph || '05xxxxxxxx');
+  const phoneInput = (p, ph) => `<input type="tel" class="rc-input" dir="ltr" data-p="${Number(p.displayId)}" data-f="phone" placeholder="${phoneHint(p, ph)}" value="${esc(val(p, 'phone'))}">`;
   // مربع اختيار: الكلمة فوق والمربع تحتها (غير محدد = حي / غير متزوج)
   const checkHtml = (p, f, word, on) => `<label class="rc-chk"><span>${word}</span><input type="checkbox" data-p="${Number(p.displayId)}" data-cf="${f}" ${on ? 'checked' : ''}></label>`;
   const deadCheck = p => checkHtml(p, 'status', isFemale(p) ? 'متوفاة' : 'متوفى', val(p, 'status') === 'death');

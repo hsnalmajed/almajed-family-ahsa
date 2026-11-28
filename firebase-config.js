@@ -11,12 +11,14 @@ const firebaseConfig = {
   appId: "1:932265240190:web:a0983ec1b76ff2dfab1a2f"
 };
 
-// قائمة المديرين: بريد حساب Google لكل مدير. الدخول للوحة المدير بزر «الدخول بحساب Google»
-// ويُنصح أن يفعّل كل مدير التحقق بخطوتين (Authenticator) على حسابه.
-// ⚠️ لإضافة مدير أو إزالته: عدّل القائمة هنا وفي firestore.rules معاً (نفس البُرد بالضبط).
+// المالكان: صلاحية كاملة دائماً على كل التبويبات، ويديران «الحسابات».
+// الدخول بزر «الدخول بحساب Google»، ويُنصح بتفعيل التحقق بخطوتين على الحساب.
+// ⚠️ لتغيير المالكين: عدّل القائمة هنا وفي ownerEmails() داخل firestore.rules معاً، ثم Publish.
+// بقية المديرين لا يُكتبون هنا — يضيفهم المالك من تبويب «👥 الحسابات» في لوحة المدير.
 // لا توجد أي كلمة سر في ملفات الموقع، والحماية الحقيقية في firestore.rules.
-const ADMIN_EMAILS = [
-  "almajedhsn@gmail.com"
+const OWNER_EMAILS = [
+  "almajedhsn@gmail.com",
+  "almajedov@gmail.com"
 ];
 
 firebase.initializeApp(firebaseConfig);
@@ -52,6 +54,9 @@ const auth = firebase.auth();
 const EMAILJS_PUBLIC_KEY = "1HznykUk_prutffGW";
 window.EMAILJS_SERVICE_ID = "service_ry5gkbs";
 window.EMAILJS_TEMPLATE_ID = "template_19vqicl";
+// قالب إيميل «تمت إضافتك كمدير» — يُرسل تلقائياً للشخص عند إضافته من تبويب الحسابات.
+// اتركه فارغاً حتى تنشئ القالب في EmailJS، وعندها تظهر لك رسالة جاهزة لترسلها يدوياً بدلاً منه.
+window.EMAILJS_STAFF_TEMPLATE_ID = "";
 
 if (typeof emailjs !== 'undefined') {
   emailjs.init({ publicKey: EMAILJS_PUBLIC_KEY });

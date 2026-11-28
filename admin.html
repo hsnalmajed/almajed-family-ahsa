@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
 <meta name="googlebot" content="noindex, nofollow">
 <title>لوحة تحكم المدير - عائلة الماجد</title>
-<link rel="stylesheet" href="style.css?v=133">
+<link rel="stylesheet" href="style.css?v=134">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
 </head>
@@ -32,7 +32,10 @@
 <!-- لوحة التحكم -->
 <div id="admin-panel" style="display:none;">
   <div class="admin-header">
-    <h1 style="margin:0; font-size:1.3rem;">لوحة تحكم المدير</h1>
+    <div class="admin-title-wrap">
+      <h1 style="margin:0; font-size:1.3rem;">لوحة تحكم المدير</h1>
+      <span class="whoami" id="whoami" hidden></span>
+    </div>
     <div style="display:flex; gap:12px; align-items:center;">
       <a class="btn btn-secondary btn-sm back-to-site" href="index.html">🏠 العودة إلى الصفحة الرئيسية (الشجرة)</a>
       <button class="btn btn-secondary btn-sm" id="logout-btn">تسجيل الخروج</button>
@@ -55,6 +58,7 @@
       <button class="tab-btn" id="tab-btn-reception">🎫 الاستقبال</button>
       <button class="tab-btn" id="tab-btn-attendance">📋 الحضور</button>
       <button class="tab-btn" id="tab-btn-log">📜 سجل النشاط</button>
+      <button class="tab-btn" id="tab-btn-accounts" hidden>👥 الحسابات</button>
     </div>
 
     <!-- تبويب الاستقبال: للبحث السريع عند باب اجتماع العائلة، تسليم البطاقة، وتعبئة البيانات الناقصة -->
@@ -114,6 +118,64 @@
       </div>
       <p class="field-hint" style="margin:0 0 10px;">كل عملية يقوم بها المدير تُسجَّل هنا تلقائياً مع الوقت والبريد. السجل لا يمكن تعديله أو حذفه حتى من المدير. يُعرض آخر 300 عملية.</p>
       <div id="admin-log-list"></div>
+    </div>
+
+    <!-- تبويب الحسابات: للمالك فقط — من يدخل لوحة المدير، وماذا يرى -->
+    <div class="tab-panel" id="tab-panel-accounts">
+      <div class="acc-wrap">
+
+        <form class="acc-form-card" id="acc-form" novalidate>
+          <h3 class="acc-form-title" id="acc-form-title">إضافة حساب</h3>
+          <p class="field-hint acc-intro">
+            الشخص يدخل بحساب Google الخاص به على هذا البريد. لا يدخل إلا البريد المضاف هنا وهو مُفعَّل.
+          </p>
+
+          <div class="form-group">
+            <label for="acc-name">الاسم <span class="req-star">*</span></label>
+            <input type="text" id="acc-name" maxlength="100" autocomplete="off" required>
+          </div>
+          <div class="form-group">
+            <label for="acc-email">البريد (حساب Google) <span class="req-star">*</span></label>
+            <input type="email" id="acc-email" dir="ltr" placeholder="name@gmail.com" autocomplete="off" required>
+            <p class="field-hint">لا يمكن تغيير البريد بعد الإضافة. لتغييره: احذف الحساب وأضفه من جديد.</p>
+          </div>
+          <div class="form-group">
+            <label for="acc-phone">رقم التواصل</label>
+            <input type="tel" id="acc-phone" dir="ltr" placeholder="05xxxxxxxx" maxlength="30" autocomplete="off">
+          </div>
+
+          <fieldset class="acc-tabs">
+            <legend>التبويبات التي يراها <span class="req-star">*</span></legend>
+            <div class="acc-tabs-tools">
+              <button type="button" class="link-btn" id="acc-tabs-all">تحديد الكل</button>
+              <button type="button" class="link-btn" id="acc-tabs-none">إلغاء الكل</button>
+            </div>
+            <div class="acc-tabs-grid" id="acc-tabs-grid"></div>
+            <p class="acc-phone-note">🔒 أرقام الجوال الكاملة تظهر لك أنت فقط. من يملك «الطلبات» أو «الاستقبال» يحفظ الأرقام دون أن يراها.</p>
+          </fieldset>
+
+          <label class="acc-active">
+            <input type="checkbox" id="acc-active" checked>
+            <span>الحساب مُفعَّل (يستطيع الدخول)</span>
+          </label>
+
+          <div class="acc-form-actions">
+            <button type="submit" class="btn btn-primary" id="acc-submit">إضافة الحساب</button>
+            <button type="button" class="btn btn-secondary" id="acc-cancel" hidden>إلغاء التعديل</button>
+          </div>
+          <p class="acc-mail-status" id="acc-mail-status"></p>
+        </form>
+
+        <section class="acc-list-card">
+          <div class="acc-list-head">
+            <h3>الحسابات</h3>
+            <span class="acc-count" id="acc-count"></span>
+          </div>
+          <div class="acc-owners" id="acc-owners"></div>
+          <div id="acc-list"></div>
+        </section>
+
+      </div>
     </div>
 
     <!-- تبويب الطلبات -->
@@ -612,10 +674,11 @@
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-check-compat.js"></script>
 
-<script src="firebase-config.js?v=6"></script>
+<script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4.4.1/dist/email.min.js"></script>
+<script src="firebase-config.js?v=7"></script>
 <script src="bizextras.js?v=2"></script>
-<script src="admin.js?v=116"></script>
-<script src="reception.js?v=19"></script>
+<script src="admin.js?v=117"></script>
+<script src="reception.js?v=20"></script>
 <script src="attendance.js?v=1"></script>
 </body>
 </html>

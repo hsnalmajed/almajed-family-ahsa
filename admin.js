@@ -45,6 +45,21 @@ function phoneLast4Of(phone) {
   const d = String(phone || '').replace(/\D/g, '');
   return d ? d.slice(-4) : '';
 }
+// عرض الرقم حسب من يشاهد: المالك يرى الرقم كاملاً، والحساب المُضاف يرى آخر 4 أرقام فقط
+function maskPhoneAdmin(phoneOrLast4) {
+  const l = phoneLast4Of(phoneOrLast4);
+  return l ? '•••• ' + l : '';
+}
+function phoneForViewer(phone) {
+  if (!phone) return '';
+  return isOwner() ? String(phone) : maskPhoneAdmin(phone);
+}
+// رقم الشخص المسجَّل كما يُعرض للمشاهد الحالي
+function personPhoneForViewer(p) {
+  if (!p) return '';
+  if (isOwner()) return p.phone || '';
+  return p.phoneLast4 ? '•••• ' + p.phoneLast4 : '';
+}
 function privatePhoneRef(personDocId) {
   return db.collection(PRIVATE_COLLECTION).doc(personDocId);
 }
@@ -84,11 +99,80 @@ function describeRequestForLog(r) {
 // تسجيل دخول المدير بحساب Google
 // ---------------------------------------------------------------------
 // المدير يدخل بحساب Google الخاص به (المحمي بالتحقق بخطوتين عبر Authenticator).
-// قواعد firestore.rules هي الحماية الحقيقية: لا تسمح بالكتابة إلا لهذا البريد المؤكَّد.
-function isAdminUser(user) {
+//
+// نوعان من المديرين:
+//   • المالك (OWNER_EMAILS في firebase-config.js): كل التبويبات + تبويب «الحسابات».
+//   • حساب مُضاف من المالك (مجموعة admins): التبويبات المختارة له فقط.
+// إخفاء التبويبات هنا للراحة فقط — الحماية الحقيقية في firestore.rules التي تفرض
+// نفس الصلاحيات على الخادم، فلا يستطيع أحد تجاوزها من المتصفح.
+
+// التبويبات التي يمكن منحها لحساب (تبويب «الحسابات» للمالك فقط ولا يُمنح)
+const ADMIN_TABS = [
+  { key: 'requests',   label: 'الطلبات المعلقة' },
+  { key: 'persons',    label: 'كل الأشخاص' },
+  { key: 'tree',       label: '🌳 شجرة العائلة' },
+  { key: 'cards',      label: '🪪 البطاقات التعريفية' },
+  { key: 'collect',    label: '📊 جمع البيانات' },
+  { key: 'biz',        label: '🏷️ العلامات التجارية' },
+  { key: 'reception',  label: '🎫 الاستقبال' },
+  { key: 'attendance', label: '📋 الحضور' },
+  { key: 'log',        label: '📜 سجل النشاط' }
+];
+const ADMIN_TAB_KEYS = ADMIN_TABS.map(t => t.key);
+const ADMIN_TAB_LABEL = Object.fromEntries(ADMIN_TABS.map(t => [t.key, t.label]));
+
+// دور المستخدم الحالي: { owner, email, name, tabs:Set } — يُحدَّد مرة عند الدخول
+let currentRole = null;
+let adminPanelShown = false;
+
+function isOwnerEmail(email) {
+  const e = String(email || '').trim().toLowerCase();
+  return OWNER_EMAILS.some(a => a.toLowerCase() === e);
+}
+function isOwner() { return !!(currentRole && currentRole.owner); }
+function canTab(key) {
+  if (key === 'accounts') return isOwner();
+  return !!(currentRole && (currentRole.owner || currentRole.tabs.has(key)));
+}
+// reception.js يستخدم هذا لمعرفة هل يعرض الأرقام الكاملة
+window.AdminRole = { isOwner, canTab };
+
+/**
+ * يحدد دور المستخدم بعد الدخول:
+ *   { owner:true,... }  مالك
+ *   { owner:false,... } حساب مُفعَّل له تبويبات
+ *   { rejected:'...' }  مرفوض مع السبب
+ */
+async function resolveRole(user) {
   const email = String((user && user.email) || '').toLowerCase();
-  return !!(user && user.emailVerified
-    && ADMIN_EMAILS.some(a => a.toLowerCase() === email));
+  if (!user || !user.emailVerified) return { rejected: 'unverified', email };
+  if (isOwnerEmail(email)) {
+    return { owner: true, email, name: user.displayName || email, tabs: new Set(ADMIN_TAB_KEYS) };
+  }
+  try {
+    const snap = await db.collection('admins').doc(email).get();
+    if (!snap.exists) return { rejected: 'unknown', email };
+    const d = snap.data();
+    if (d.active !== true) return { rejected: 'disabled', email };
+    const tabs = new Set((Array.isArray(d.tabs) ? d.tabs : []).filter(k => ADMIN_TAB_KEYS.includes(k)));
+    if (!tabs.size) return { rejected: 'notabs', email };
+    return { owner: false, email, name: d.name || email, tabs };
+  } catch (err) {
+    console.error('تعذّر قراءة صلاحيات الحساب:', err);
+    return { rejected: err.code === 'permission-denied' ? 'rules' : 'network', email };
+  }
+}
+
+function roleRejectMessage(role) {
+  const who = role && role.email ? `الحساب ${role.email}` : 'هذا الحساب';
+  switch (role && role.rejected) {
+    case 'disabled':   return `${who} موقوف حالياً. تواصل مع مالك الموقع لإعادة تفعيله.`;
+    case 'notabs':     return `${who} لم تُمنح له أي صلاحية بعد. تواصل مع مالك الموقع.`;
+    case 'unverified': return `${who} غير مؤكَّد لدى Google.`;
+    case 'network':    return 'تعذّر التحقق من الصلاحيات. تحقق من اتصالك وحاول مجدداً.';
+    case 'rules':      return 'قواعد الحماية الجديدة لم تُنشر بعد في Firebase. يجب على المالك نشرها أولاً.';
+    default:           return `${who} ليس مُضافاً كمدير. اطلب من مالك الموقع إضافته من تبويب «الحسابات».`;
+  }
 }
 
 function showLoginError(msg) {
@@ -110,13 +194,14 @@ async function handleLogin(evt) {
     const provider = new firebase.auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     const result = await auth.signInWithPopup(provider);
-    if (!isAdminUser(result.user)) {
-      const email = result.user && result.user.email;
+    const role = await resolveRole(result.user);
+    if (role.rejected) {
       await auth.signOut();
-      showLoginError('الحساب ' + (email || '') + ' ليس حساب المدير. سجّل الدخول بحساب المدير المعتمد.');
+      showLoginError(roleRejectMessage(role));
       return;
     }
-    logAdminAction('login', 'تسجيل دخول للوحة المدير');
+    currentRole = role;
+    logAdminAction('login', 'تسجيل دخول للوحة المدير' + (role.owner ? '' : ` (حساب: ${role.name})`));
     showAdminPanel();
   } catch (err) {
     console.error('Admin login error:', err.code, err.message);
@@ -157,35 +242,88 @@ function describeAuthError(err) {
 }
 
 function handleLogout() {
-  auth.signOut().then(() => {
-    document.getElementById('admin-panel').style.display = 'none';
-    document.getElementById('login-screen').style.display = 'flex';
-  });
+  // إعادة تحميل الصفحة بالكامل بعد الخروج: تمسح من الذاكرة كل ما حمّله الحساب السابق
+  // (مثل أرقام الجوال الكاملة للمالك) حتى لا يراها من يدخل بعده على نفس الجهاز.
+  auth.signOut().finally(() => location.reload());
 }
 
 function showAdminPanel() {
+  if (adminPanelShown) return;           // الدخول وonAuthStateChanged قد يستدعيانها معاً
+  adminPanelShown = true;
   document.getElementById('login-screen').style.display = 'none';
   document.getElementById('admin-panel').style.display = 'block';
-  listenToRequests();
-  listenToPersonsAdmin();
-  listenToBusinessesAdmin();
-  checkBackupReminder();
+  applyTabPermissions();
+  if (canTab('requests')) listenToRequests();
+  listenToPersonsAdmin();                 // الشجرة عامة؛ الأرقام الكاملة للمالك فقط (داخل الدالة)
+  listenToBusinessesAdmin();              // العلامات عامة القراءة
+  if (isOwner()) {
+    checkBackupReminder();
+    listenToAccounts();
+  } else {
+    watchOwnRole();
+  }
+}
+
+// يُظهر للمستخدم التبويبات المسموحة فقط، ويفتح أول تبويب منها
+function applyTabPermissions() {
+  ADMIN_TAB_KEYS.forEach(key => {
+    const btn = document.getElementById('tab-btn-' + key);
+    if (btn) btn.hidden = !canTab(key);
+  });
+  const accBtn = document.getElementById('tab-btn-accounts');
+  if (accBtn) accBtn.hidden = !isOwner();
+  if (!isOwner()) {
+    const accPanel = document.getElementById('tab-panel-accounts');
+    if (accPanel) accPanel.remove();
+    const backup = document.getElementById('backup-reminder');
+    if (backup) backup.remove();
+  }
+
+  const who = document.getElementById('whoami');
+  if (who && currentRole) {
+    who.textContent = currentRole.owner
+      ? `👑 المالك · ${currentRole.name}`
+      : `${currentRole.name} · ${currentRole.tabs.size} من ${ADMIN_TAB_KEYS.length} تبويبات`;
+    who.classList.toggle('is-owner', currentRole.owner);
+    who.hidden = false;
+  }
+
+  const first = ADMIN_TAB_KEYS.find(canTab);
+  if (first) switchTab(first);
+}
+
+// الحساب المُضاف يراقب مستنده: لو أوقفه المالك أو غيّر تبويباته أو حذفه،
+// تُعاد تحميل الصفحة فوراً لتطبيق الصلاحيات الجديدة (والقواعد تمنعه على الخادم أصلاً).
+function watchOwnRole() {
+  if (!currentRole || currentRole.owner) return;
+  const mine = [...currentRole.tabs].sort().join(',');
+  db.collection('admins').doc(currentRole.email).onSnapshot(snap => {
+    const d = snap.exists ? snap.data() : null;
+    const tabs = d && Array.isArray(d.tabs) ? d.tabs.filter(k => ADMIN_TAB_KEYS.includes(k)).sort().join(',') : '';
+    if (!d || d.active !== true || tabs !== mine) location.reload();
+  }, () => location.reload());
 }
 
 // عند إعادة تحميل الصفحة وهناك جلسة مفتوحة مسبقاً
-auth.onAuthStateChanged(user => {
-  if (isAdminUser(user)) {
-    showAdminPanel();
-  } else if (user) {
-    // جلسة قديمة لحساب ليس مديراً (مثل حساب كلمة السر السابق): نُخرجه
-    auth.signOut();
+auth.onAuthStateChanged(async user => {
+  if (!user || adminPanelShown) return;
+  const role = await resolveRole(user);
+  if (adminPanelShown) return;           // handleLogin سبقها
+  if (role.rejected) {
+    // جلسة قديمة لحساب ليس مديراً، أو أوقفه المالك: نُخرجه ونوضّح السبب
+    await auth.signOut();
+    showLoginError(roleRejectMessage(role));
+    return;
   }
+  currentRole = role;
+  showAdminPanel();
 });
 
 // ---------------------------------------------------------------------
 // التبويبات
 // ---------------------------------------------------------------------
 function switchTab(tabName) {
+  if (!canTab(tabName)) return;
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
   document.getElementById('tab-btn-' + tabName).classList.add('active');
@@ -201,6 +339,7 @@ function switchTab(tabName) {
   if (tabName === 'log') listenToAdminLog();
   if (tabName === 'reception' && window.Reception) window.Reception.onShow();
   if (tabName === 'attendance' && window.Attendance) window.Attendance.onShow();
+  if (tabName === 'accounts') renderAccounts();
 }
 
 // ---------------------------------------------------------------------
@@ -522,8 +661,12 @@ function renderUpdateDiff(r) {
     `<div class="req-meta">• <b>${label}:</b> <span class="diff-old">${escapeHtml(before)}</span> ← <span class="diff-new">${escapeHtml(after)}</span></div>`;
 
   // رقم التواصل (يُرسَل فقط إن طُلب تغييره)
-  if (typeof r.phone === 'string' && String(person.phone || '') !== String(r.phone || '')) {
-    lines.push(row('رقم التواصل', person.phone || 'لا يوجد', r.phone || 'حُذف'));
+  // المالك يقارن الرقم كاملاً؛ الحساب المُضاف لا يعرف الرقم المسجَّل فيقارن آخر 4 أرقام
+  const phoneDiffers = isOwner()
+    ? String(person.phone || '') !== String(r.phone || '')
+    : String(person.phoneLast4 || '') !== phoneLast4Of(r.phone);
+  if (typeof r.phone === 'string' && phoneDiffers) {
+    lines.push(row('رقم التواصل', personPhoneForViewer(person) || 'لا يوجد', phoneForViewer(r.phone) || 'حُذف'));
   }
   // تاريخ الميلاد (يُطبَّق فقط إن أُرسلت قيمة جديدة) — يُعرض بالهجري والميلادي
 
@@ -584,7 +727,7 @@ function renderRequests() {
     } else if (r.requestType === 'addBatch') {
       const members = r.members || [];
       const membersHtml = members.map(m =>
-        `<div class="req-meta">• ${escapeHtml(m.firstName)}${dupBadgeAdmin(m.parentKey, m.firstName)} — ${escapeHtml(RELATION_LABELS_AR[m.relationType] || m.relationType)} (${GENDER_LABELS_AR[m.gender] || ''})${m.phone ? ' — ' + escapeHtml(m.phone) : ''} —${escapeHtml(maritalLabel(m.maritalStatus, m.gender, m.spouseFamilies || m.spouseFamily) + spouseLinksLabel(m.gender, m.spouseLinks))}${(m.motherId || m.motherName) ? ' — الأم: ' + escapeHtml(m.motherId ? ('(' + m.motherId + ') ' + ((allPersonsAdmin.find(p => p.displayId === Number(m.motherId)) || {}).firstName || '')) : m.motherName) : ''}</div>`
+        `<div class="req-meta">• ${escapeHtml(m.firstName)}${dupBadgeAdmin(m.parentKey, m.firstName)} — ${escapeHtml(RELATION_LABELS_AR[m.relationType] || m.relationType)} (${GENDER_LABELS_AR[m.gender] || ''})${m.phone ? ' — ' + escapeHtml(phoneForViewer(m.phone)) : ''} —${escapeHtml(maritalLabel(m.maritalStatus, m.gender, m.spouseFamilies || m.spouseFamily) + spouseLinksLabel(m.gender, m.spouseLinks))}${(m.motherId || m.motherName) ? ' — الأم: ' + escapeHtml(m.motherId ? ('(' + m.motherId + ') ' + ((allPersonsAdmin.find(p => p.displayId === Number(m.motherId)) || {}).firstName || '')) : m.motherName) : ''}</div>`
       ).join('');
       row.innerHTML = `
         <div class="req-info">
@@ -620,7 +763,7 @@ function renderRequests() {
         <div class="req-info">
           <div class="req-name">${escapeHtml(r.firstName)} <span class="req-gender">(${GENDER_LABELS_AR[r.gender] || ''})</span>${dupBadgeAdmin(r.parentKey, r.firstName)}</div>
           <div class="req-meta">${escapeHtml(RELATION_LABELS_AR[r.relationType] || r.relationType)} لِـ <b>${escapeHtml(r.targetPersonName || '')}</b> (#${escapeHtml(String(r.targetPersonId))})</div>
-          <div class="req-meta">الهاتف: ${escapeHtml(r.phone || '—')} | الحالة: ${STATUS_LABELS_AR[r.status] || r.status}</div>
+          <div class="req-meta">الهاتف: ${escapeHtml(phoneForViewer(r.phone) || '—')} | الحالة: ${STATUS_LABELS_AR[r.status] || r.status}</div>
         </div>
         <div class="req-actions">
           <button class="btn btn-primary btn-sm" data-approve="${r.id}">قبول</button>
@@ -1116,11 +1259,15 @@ function listenToPersonsAdmin() {
     rawPersonsAdmin = [];
     snapshot.forEach(doc => rawPersonsAdmin.push({ id: doc.id, ...doc.data() }));
     rebuildAdminPersons();
-    migrateLegacyPhones();
-    purgeBirthDates();
+    // مهام صيانة لمرة واحدة تعيد كتابة كل السجلات: للمالك فقط
+    if (isOwner()) {
+      migrateLegacyPhones();
+      purgeBirthDates();
+    }
   }, err => console.error(err));
 
-  // الأرقام الكاملة (للمدير فقط)
+  // الأرقام الكاملة: للمالك فقط (القواعد ترفض قراءتها لغيره أصلاً)
+  if (!isOwner()) return;
   db.collection(PRIVATE_COLLECTION).onSnapshot(snapshot => {
     privatePhonesAdmin = {};
     snapshot.forEach(doc => { privatePhonesAdmin[doc.id] = doc.data().phone || ''; });
@@ -1818,7 +1965,12 @@ function openAdminEditModal(person) {
   selectedAdminEditPhotoFile = null;
   document.getElementById('admin-edit-modal-title').textContent = `تعديل: ${person.firstName} (#${person.displayId})`;
   document.getElementById('admin-edit-name').value = person.firstName || '';
-  document.getElementById('admin-edit-phone').value = person.phone || '';
+  const editPhoneEl = document.getElementById('admin-edit-phone');
+  editPhoneEl.value = person.phone || '';
+  // الحساب المُضاف لا يرى الرقم الكامل: نُظهر آخر 4 أرقام كتلميح فقط
+  editPhoneEl.placeholder = (!isOwner() && person.phoneLast4)
+    ? `•••• ${person.phoneLast4} — اكتب رقماً جديداً لتغييره`
+    : '05xxxxxxxx';
 
   document.getElementById('admin-edit-photo-preview').style.display = 'none';
   document.querySelectorAll('input[name="admin-edit-gender"]').forEach(r => { r.checked = (r.value === person.gender); });
@@ -1862,6 +2014,9 @@ async function submitAdminEdit(evt) {
   const gender = document.querySelector('input[name="admin-edit-gender"]:checked')?.value;
   const phone = document.getElementById('admin-edit-phone').value.trim();
   const status = document.querySelector('input[name="admin-edit-status"]:checked')?.value;
+  // المالك يرى الرقم الحالي ويعدّله. الحساب المُضاف لا يرى الرقم، فالحقل الفارغ عنده
+  // يعني «بدون تغيير» — وإلا لمُسح رقم الشخص المحفوظ عند تعديل أي حقل آخر.
+  const writePhone = isOwner() || phone !== '';
 
   if (!firstName || !gender || !status) {
     alert('الرجاء تعبئة الحقول المطلوبة');
@@ -1881,17 +2036,20 @@ async function submitAdminEdit(evt) {
     const motherName = (motherOpt && motherOpt.value) ? (motherOpt.dataset.mname || '') : '';
 
     const updates = {
-      firstName, gender, phoneLast4: phoneLast4Of(phone), status,
+      firstName, gender, status,
       maritalStatus: married ? 'married' : 'single',
-      spouseFamilies, spouseLinks, motherId, motherName,
-      phone: firebase.firestore.FieldValue.delete()   // الرقم الكامل لا يُحفظ في البيانات العامة
+      spouseFamilies, spouseLinks, motherId, motherName
     };
+    if (writePhone) {
+      updates.phoneLast4 = phoneLast4Of(phone);
+      updates.phone = firebase.firestore.FieldValue.delete();   // الرقم الكامل لا يُحفظ في البيانات العامة
+    }
     if (selectedAdminEditPhotoFile) {
       updates.photoURL = await resizeImageToBase64Admin(selectedAdminEditPhotoFile);
     }
     const editBatch = db.batch();
     editBatch.update(db.collection('persons').doc(selectedAdminTargetPerson.id), updates);
-    setPrivatePhone(editBatch, selectedAdminTargetPerson.id, phone);
+    if (writePhone) setPrivatePhone(editBatch, selectedAdminTargetPerson.id, phone);
     await editBatch.commit();
 
     // ربط تبادلي: إضافة هذا الشخص كزوج/زوجة لدى كل زوجة مرتبطة من العائلة
@@ -2146,7 +2304,7 @@ function renderPersonsList(list) {
             <td class="pt-nowrap">${father ? `${escapeHtml(father.firstName || '')} ${idTag(father.displayId)}` : '<span class="pt-empty">رأس فرع</span>'}</td>
             <td class="pt-wrap">${motherCell(p)}</td>
             <td>${kids ? `<b>${kids}</b>` : '<span class="pt-empty">0</span>'}</td>
-            <td dir="ltr" class="pt-phone">${escapeHtml(p.phone || '—')}</td>
+            <td dir="ltr" class="pt-phone">${escapeHtml(personPhoneForViewer(p) || '—')}</td>
           </tr>
         `;}).join('')}
       </tbody>
@@ -2174,7 +2332,10 @@ function renderPersonsList(list) {
 // ---------------------------------------------------------------------
 // تصفية جدول «كل الأشخاص»: بحث بالمعرّف أو الاسم + الجنس + الحالة الاجتماعية + الحالة
 // ---------------------------------------------------------------------
-function hasPhoneAdmin(p) { return String(p.phone || '').replace(/\D/g, '').length >= 5; }
+function hasPhoneAdmin(p) {
+  if (!isOwner()) return !!p.phoneLast4;
+  return String(p.phone || '').replace(/\D/g, '').length >= 5;
+}
 function isMarriedAdmin(p) {
   return p.maritalStatus === 'married'
     || (Array.isArray(p.spouseLinks) && p.spouseLinks.length > 0)
@@ -2993,9 +3154,314 @@ async function saveTreeAsPdf(btnEl) {
 }
 
 // ---------------------------------------------------------------------
+// تبويب «الحسابات» (للمالك فقط)
+// من يستطيع دخول لوحة المدير، وأي التبويبات يرى. البريد هو معرّف المستند (بحروف صغيرة).
+// القواعد تمنع غير المالك من القراءة والكتابة هنا، وتمنع منح تبويب «الحسابات» لأحد.
+// ---------------------------------------------------------------------
+let accountsList = [];
+let accountsListenerStarted = false;
+let editingAccountEmail = null;      // null = إضافة، وإلا = تعديل هذا البريد
+
+const ADMIN_PAGE_URL = location.origin + location.pathname;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function listenToAccounts() {
+  if (accountsListenerStarted || !isOwner()) return;
+  accountsListenerStarted = true;
+  buildAccountTabsGrid();
+  db.collection('admins').onSnapshot(snap => {
+    accountsList = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar'));
+    renderAccounts();
+  }, err => {
+    console.error('تعذّر قراءة الحسابات:', err);
+    const box = document.getElementById('acc-list');
+    if (box) box.innerHTML = `<div class="acc-empty acc-error">${err.code === 'permission-denied'
+      ? 'قواعد الحماية الجديدة لم تُنشر بعد. انسخ firestore.rules إلى Firebase Console ← Firestore ← Rules ← Publish ثم أعد تحميل الصفحة.'
+      : 'تعذّر تحميل الحسابات: ' + escapeHtml(err.message)}</div>`;
+  });
+}
+
+function buildAccountTabsGrid() {
+  const grid = document.getElementById('acc-tabs-grid');
+  if (!grid || grid.dataset.built) return;
+  grid.dataset.built = '1';
+  grid.innerHTML = ADMIN_TABS.map(t => `
+    <label class="acc-tab-opt">
+      <input type="checkbox" value="${t.key}">
+      <span>${escapeHtml(t.label)}</span>
+    </label>`).join('');
+}
+
+function readAccountTabs() {
+  return [...document.querySelectorAll('#acc-tabs-grid input:checked')]
+    .map(i => i.value).filter(k => ADMIN_TAB_KEYS.includes(k));
+}
+function setAccountTabs(keys) {
+  const set = new Set(keys || []);
+  document.querySelectorAll('#acc-tabs-grid input').forEach(i => { i.checked = set.has(i.value); });
+}
+function tabsListLabel(keys) {
+  return (keys || []).filter(k => ADMIN_TAB_KEYS.includes(k)).map(k => ADMIN_TAB_LABEL[k]).join('، ');
+}
+
+function renderAccounts() {
+  if (!isOwner()) return;
+  const owners = document.getElementById('acc-owners');
+  if (owners) {
+    owners.innerHTML = OWNER_EMAILS.map(e => `
+      <div class="acc-row acc-row-owner">
+        <div class="acc-main">
+          <div class="acc-name">👑 مالك</div>
+          <div class="acc-email" dir="ltr">${escapeHtml(e)}</div>
+        </div>
+        <div class="acc-tabs-line">كل التبويبات + الحسابات · لا يُحذف من هنا</div>
+      </div>`).join('');
+  }
+
+  const count = document.getElementById('acc-count');
+  const activeN = accountsList.filter(a => a.active === true).length;
+  if (count) count.textContent = accountsList.length
+    ? `${accountsList.length} حساب · ${activeN} مُفعَّل`
+    : '';
+
+  const box = document.getElementById('acc-list');
+  if (!box) return;
+  if (!accountsList.length) {
+    box.innerHTML = '<div class="acc-empty">لا توجد حسابات بعد. أضف أول حساب من النموذج.</div>';
+    return;
+  }
+  box.innerHTML = accountsList.map(a => {
+    const on = a.active === true;
+    const tabs = Array.isArray(a.tabs) ? a.tabs : [];
+    return `
+      <div class="acc-row ${on ? '' : 'is-off'}" data-email="${escapeHtml(a.id)}">
+        <div class="acc-main">
+          <div class="acc-name">${escapeHtml(a.name || '—')}
+            <span class="acc-state ${on ? 'on' : 'off'}">${on ? 'مُفعَّل' : 'موقوف'}</span>
+          </div>
+          <div class="acc-email" dir="ltr">${escapeHtml(a.id)}</div>
+          ${a.phone ? `<div class="acc-phone" dir="ltr">${escapeHtml(a.phone)}</div>` : ''}
+        </div>
+        <div class="acc-tabs-line">${tabs.length
+          ? tabs.filter(k => ADMIN_TAB_KEYS.includes(k)).map(k => `<span class="acc-chip">${escapeHtml(ADMIN_TAB_LABEL[k])}</span>`).join('')
+          : '<span class="acc-none">بلا تبويبات</span>'}</div>
+        <div class="acc-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-acc-edit="${escapeHtml(a.id)}">تعديل</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-acc-toggle="${escapeHtml(a.id)}">${on ? 'إيقاف' : 'تفعيل'}</button>
+          <button type="button" class="btn btn-danger btn-sm" data-acc-del="${escapeHtml(a.id)}">حذف</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function resetAccountForm() {
+  editingAccountEmail = null;
+  document.getElementById('acc-form').reset();
+  document.getElementById('acc-active').checked = true;
+  setAccountTabs([]);
+  const emailEl = document.getElementById('acc-email');
+  emailEl.readOnly = false;
+  document.getElementById('acc-form-title').textContent = 'إضافة حساب';
+  document.getElementById('acc-submit').textContent = 'إضافة الحساب';
+  document.getElementById('acc-cancel').hidden = true;
+}
+
+function startEditAccount(email) {
+  const a = accountsList.find(x => x.id === email);
+  if (!a) return;
+  editingAccountEmail = a.id;
+  document.getElementById('acc-name').value = a.name || '';
+  const emailEl = document.getElementById('acc-email');
+  emailEl.value = a.id;
+  emailEl.readOnly = true;
+  document.getElementById('acc-phone').value = a.phone || '';
+  document.getElementById('acc-active').checked = a.active === true;
+  setAccountTabs(a.tabs);
+  document.getElementById('acc-form-title').textContent = 'تعديل حساب';
+  document.getElementById('acc-submit').textContent = 'حفظ التعديلات';
+  document.getElementById('acc-cancel').hidden = false;
+  document.getElementById('acc-mail-status').innerHTML = '';
+  document.getElementById('acc-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  document.getElementById('acc-name').focus();
+}
+
+async function submitAccount(evt) {
+  evt.preventDefault();
+  if (!isOwner()) return;
+  const name = document.getElementById('acc-name').value.trim();
+  const email = (editingAccountEmail || document.getElementById('acc-email').value).trim().toLowerCase();
+  const phone = document.getElementById('acc-phone').value.trim();
+  const tabs = readAccountTabs();
+  const active = document.getElementById('acc-active').checked;
+  const status = document.getElementById('acc-mail-status');
+  status.innerHTML = '';
+
+  if (!name) { alert('الرجاء كتابة الاسم'); return; }
+  if (!EMAIL_RE.test(email)) { alert('البريد غير صحيح'); return; }
+  if (isOwnerEmail(email)) { alert('هذا بريد مالك — له كل الصلاحيات أصلاً ولا يُضاف هنا.'); return; }
+  if (!tabs.length) { alert('اختر تبويباً واحداً على الأقل'); return; }
+  const adding = !editingAccountEmail;
+  if (adding && accountsList.some(a => a.id === email)) {
+    alert('هذا البريد مُضاف مسبقاً. استخدم «تعديل» من القائمة.');
+    return;
+  }
+
+  const btn = document.getElementById('acc-submit');
+  btn.disabled = true;
+  const ref = db.collection('admins').doc(email);
+  const ts = firebase.firestore.FieldValue.serverTimestamp();
+  try {
+    if (adding) {
+      await ref.set({ email, name, phone, tabs, active, addedBy: currentRole.email, addedAt: ts, updatedAt: ts });
+      logAdminAction('account', `إضافة حساب: ${name} (${email}) — ${tabsListLabel(tabs)}${active ? '' : ' — موقوف'}`);
+      const acc = { email, name, phone, tabs };
+      resetAccountForm();
+      if (active) await notifyNewAccount(acc);
+      else status.innerHTML = '<span class="ok">✓ أُضيف الحساب (موقوف — لن يُرسل له إيميل حتى تفعّله).</span>';
+    } else {
+      const before = accountsList.find(a => a.id === email) || {};
+      await ref.update({ name, phone, tabs, active, updatedAt: ts });
+      const changes = [];
+      if ((before.name || '') !== name) changes.push('الاسم');
+      if ((before.phone || '') !== phone) changes.push('الجوال');
+      if ((before.tabs || []).slice().sort().join() !== tabs.slice().sort().join()) changes.push('التبويبات: ' + tabsListLabel(tabs));
+      if ((before.active === true) !== active) changes.push(active ? 'تفعيل' : 'إيقاف');
+      logAdminAction('account', `تعديل حساب: ${name} (${email})${changes.length ? ' — ' + changes.join('، ') : ''}`);
+      resetAccountForm();
+      status.innerHTML = '<span class="ok">✓ حُفظت التعديلات. تُطبَّق على صاحب الحساب فوراً.</span>';
+    }
+  } catch (err) {
+    console.error('تعذّر حفظ الحساب:', err);
+    alert(err.code === 'permission-denied'
+      ? 'رفضت قواعد الحماية الحفظ. تأكد أنك نشرت firestore.rules الجديدة في Firebase Console.'
+      : 'تعذّر الحفظ: ' + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function toggleAccount(email) {
+  const a = accountsList.find(x => x.id === email);
+  if (!a) return;
+  const next = a.active !== true;
+  if (!next && !confirm(`إيقاف حساب ${a.name}؟\nيُمنع من الدخول فوراً، ويمكنك إعادة تفعيله لاحقاً.`)) return;
+  try {
+    await db.collection('admins').doc(email).update({ active: next, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    logAdminAction('account', `${next ? 'تفعيل' : 'إيقاف'} حساب: ${a.name} (${email})`);
+  } catch (err) {
+    alert('تعذّر التغيير: ' + err.message);
+  }
+}
+
+async function deleteAccount(email) {
+  const a = accountsList.find(x => x.id === email);
+  if (!a) return;
+  if (!confirm(`حذف حساب ${a.name} (${email}) نهائياً؟\nيُمنع من الدخول فوراً. لإعادته يجب إضافته من جديد.\n\nإن أردت منعه مؤقتاً فقط، استخدم «إيقاف» بدلاً من الحذف.`)) return;
+  try {
+    await db.collection('admins').doc(email).delete();
+    logAdminAction('account', `حذف حساب: ${a.name} (${email})`);
+    if (editingAccountEmail === email) resetAccountForm();
+  } catch (err) {
+    alert('تعذّر الحذف: ' + err.message);
+  }
+}
+
+// نص الإشعار — يُرسل بالإيميل، أو يُنسخ/يُرسل بالواتساب إن لم يكن قالب الإيميل جاهزاً
+function accountInviteText(acc) {
+  return `السلام عليكم ${acc.name}،\n\n`
+    + `تمت إضافتك مديراً في موقع شجرة عائلة الماجد.\n\n`
+    + `صلاحياتك: ${tabsListLabel(acc.tabs)}\n\n`
+    + `للدخول: افتح الرابط التالي واضغط «الدخول بحساب Google»، ثم اختر حسابك ${acc.email}\n`
+    + `${ADMIN_PAGE_URL}\n\n`
+    + `يُنصح بتفعيل التحقق بخطوتين على حساب Google لحمايته.`;
+}
+
+// يُرسل إيميل الإضافة عبر EmailJS، وإن تعذّر يعرض رسالة جاهزة للنسخ أو الواتساب
+async function notifyNewAccount(acc) {
+  const status = document.getElementById('acc-mail-status');
+  const tpl = window.EMAILJS_STAFF_TEMPLATE_ID;
+  let failReason = '';
+  if (typeof emailjs !== 'undefined' && window.EMAILJS_SERVICE_ID && tpl) {
+    status.innerHTML = '<span class="muted">جارٍ إرسال الإيميل…</span>';
+    try {
+      await emailjs.send(window.EMAILJS_SERVICE_ID, tpl, {
+        to_email: acc.email,
+        to_name: acc.name,
+        tabs_list: tabsListLabel(acc.tabs),
+        login_url: ADMIN_PAGE_URL,
+        owner_name: (currentRole && currentRole.name) || 'مالك الموقع',
+        message: accountInviteText(acc)
+      });
+      status.innerHTML = `<span class="ok">✓ أُضيف الحساب وأُرسل إيميل إلى <b dir="ltr">${escapeHtml(acc.email)}</b></span>`;
+      logAdminAction('account', `إرسال إيميل الإضافة إلى ${acc.email}`);
+      return;
+    } catch (err) {
+      console.error('تعذّر إرسال الإيميل:', err);
+      failReason = 'تعذّر إرسال الإيميل' + (err && err.text ? ` (${escapeHtml(err.text)})` : '') + '.';
+    }
+  } else {
+    failReason = 'الإيميل التلقائي غير مُفعَّل بعد (قالب EmailJS لم يُضبط).';
+  }
+
+  // البديل: رسالة جاهزة
+  const text = accountInviteText(acc);
+  const wa = acc.phone ? toWhatsAppNumberAdmin(acc.phone) : '';
+  status.innerHTML = `
+    <span class="ok">✓ أُضيف الحساب.</span>
+    <span class="warn">${failReason} أرسل له هذه الرسالة:</span>
+    <textarea class="acc-invite" readonly rows="7">${escapeHtml(text)}</textarea>
+    <span class="acc-invite-actions">
+      <button type="button" class="btn btn-secondary btn-sm" id="acc-copy-invite">📋 نسخ الرسالة</button>
+      ${wa ? `<a class="btn btn-sm acc-wa" href="https://wa.me/${wa}?text=${encodeURIComponent(text)}" target="_blank" rel="noopener">إرسال بالواتساب</a>` : ''}
+      <a class="btn btn-secondary btn-sm" href="mailto:${encodeURIComponent(acc.email)}?subject=${encodeURIComponent('صلاحية لوحة مدير شجرة عائلة الماجد')}&body=${encodeURIComponent(text)}">✉️ فتح في بريدك</a>
+    </span>`;
+  const copyBtn = document.getElementById('acc-copy-invite');
+  if (copyBtn) copyBtn.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(text); copyBtn.textContent = '✓ نُسخت'; }
+    catch (e) { status.querySelector('.acc-invite').select(); }
+  });
+}
+
+// تحويل رقم الجوال لصيغة واتساب الدولية (مثل نسخته في app.js)
+function toWhatsAppNumberAdmin(phone) {
+  let d = String(phone || '')
+    .replace(/[٠-٩]/g, ch => String(ch.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, ch => String(ch.charCodeAt(0) - 0x06F0))
+    .replace(/\D/g, '');
+  if (!d) return '';
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('966')) return d;
+  if (d.startsWith('0')) return '966' + d.slice(1);
+  if (d.length === 9 && d.startsWith('5')) return '966' + d;
+  return d;
+}
+
+function wireAccountsTab() {
+  const form = document.getElementById('acc-form');
+  if (!form) return;                        // التبويب أُزيل لغير المالك
+  form.addEventListener('submit', submitAccount);
+  document.getElementById('acc-cancel').addEventListener('click', () => {
+    resetAccountForm();
+    document.getElementById('acc-mail-status').innerHTML = '';
+  });
+  document.getElementById('acc-tabs-all').addEventListener('click', () => setAccountTabs(ADMIN_TAB_KEYS));
+  document.getElementById('acc-tabs-none').addEventListener('click', () => setAccountTabs([]));
+  document.getElementById('acc-list').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.accEdit) startEditAccount(b.dataset.accEdit);
+    else if (b.dataset.accToggle) toggleAccount(b.dataset.accToggle);
+    else if (b.dataset.accDel) deleteAccount(b.dataset.accDel);
+  });
+  document.getElementById('tab-btn-accounts').addEventListener('click', () => switchTab('accounts'));
+}
+
+// ---------------------------------------------------------------------
 // ربط الأحداث
 // ---------------------------------------------------------------------
 document.addEventListener('DOMContentLoaded', () => {
+  wireAccountsTab();
   document.getElementById('login-form').addEventListener('submit', handleLogin);
   document.getElementById('logout-btn').addEventListener('click', handleLogout);
 

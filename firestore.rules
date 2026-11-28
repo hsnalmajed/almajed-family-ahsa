@@ -6,28 +6,69 @@ rules_version = '2';
 //
 // الملخّص:
 //   • الشجرة (persons) والعلامات التجارية (businesses): قراءة فقط للزوار.
-//   • أرقام الجوال الكاملة (personsPrivate): المدير فقط — قراءة وكتابة.
+//   • المالكان (البريدان أدناه): صلاحية كاملة دائماً، ولا يمكن حذفهما من الواجهة.
+//   • الحسابات (admins): يضيفها المالك فقط من تبويب «الحسابات»، ولكل حساب تبويبات محددة.
+//     صلاحيات كل حساب تُفرض هنا على الخادم — إخفاء التبويب في الواجهة وحده ليس حماية.
+//   • أرقام الجوال الكاملة (personsPrivate): قراءة للمالك فقط. الحسابات تكتب الأرقام
+//     (عند الموافقة على الطلبات أو في الاستقبال) لكنها لا تستطيع قراءتها.
 //   • الطلبات (requests): الزائر يُرسل طلباً جديداً فقط، ولا يقرأ أي طلب.
-//   • أي تعديل أو حذف أو إضافة مباشرة: المدير فقط.
 //   • أي مجموعة أخرى غير مذكورة هنا: مغلقة تماماً.
 // =====================================================================
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ---- من هم المديرون؟ ----
-    // حسابات Google المذكورة في القائمة فقط (كل مدير يفعّل التحقق بخطوتين على حسابه)،
-    // ويجب أن يكون الدخول عبر Google وأن يكون البريد مؤكَّداً.
-    // لإضافة مدير: أضف بريده هنا بين علامتي ' ' مع فاصلة، وفي firebase-config.js أيضاً، ثم Publish.
-    //   مثال:  return ['almajedhsn@gmail.com', 'example@gmail.com'];
-    function adminEmails() {
-      return ['almajedhsn@gmail.com'];
+    // ================= من هو المدير؟ =================
+
+    // المالكان: صلاحية كاملة دائماً. يجب أن يطابقا OWNER_EMAILS في firebase-config.js.
+    function ownerEmails() {
+      return ['almajedhsn@gmail.com', 'almajedov@gmail.com'];
     }
-    function isAdmin() {
+
+    // كل التبويبات التي يمكن منحها لحساب (تبويب «الحسابات» للمالك فقط ولا يُمنح).
+    function grantableTabs() {
+      return ['requests', 'persons', 'tree', 'cards', 'collect',
+              'biz', 'reception', 'attendance', 'log'];
+    }
+
+    // دخول عبر Google وبريد مؤكَّد — شرط أساسي للمالك والحسابات معاً
+    function signedInWithGoogle() {
       return request.auth != null
-        && request.auth.token.email in adminEmails()
         && request.auth.token.email_verified == true
         && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isOwner() {
+      return signedInWithGoogle() && myEmail() in ownerEmails();
+    }
+
+    function staffPath() {
+      return /databases/$(database)/documents/admins/$(myEmail());
+    }
+
+    // حساب مُضاف من المالك ومُفعَّل
+    function isStaff() {
+      return signedInWithGoogle()
+        && exists(staffPath())
+        && get(staffPath()).data.active == true;
+    }
+
+    // هل يملك صلاحية واحد على الأقل من هذه التبويبات؟
+    function canAny(tabs) {
+      return isOwner() || (isStaff() && get(staffPath()).data.tabs.hasAny(tabs));
+    }
+
+    function isAdmin() {
+      return isOwner() || isStaff();
+    }
+
+    // التبويبات التي تُنشئ أو تعدّل الأشخاص (والموافقة على الطلبات تُنشئ أشخاصاً)
+    function personEditorTabs() {
+      return ['requests', 'persons', 'tree', 'reception'];
     }
 
     // ---- من يرى الشجرة؟ ----
@@ -36,36 +77,71 @@ service cloud.firestore {
       return true;
     }
 
-    // ---- أفراد العائلة (بيانات عامة بدون أرقام كاملة) ----
+    // ================= الحسابات =================
+    // المالك وحده يضيف ويعدّل ويحذف. صاحب الحساب يقرأ مستنده فقط (ليعرف تبويباته).
+    match /admins/{email} {
+      allow read: if isOwner()
+        || (signedInWithGoogle() && email == myEmail());
+      allow create, update: if isOwner() && validStaffDoc(email, request.resource.data);
+      allow delete: if isOwner();
+    }
+
+    function validStaffDoc(email, d) {
+      return d.keys().hasOnly(['email', 'name', 'phone', 'tabs', 'active',
+                               'addedBy', 'addedAt', 'updatedAt'])
+        && d.email == email
+        && email == email.lower()
+        && !(email in ownerEmails())
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 100
+        && d.phone is string && d.phone.size() <= 30
+        && d.tabs is list && d.tabs.size() <= 9
+        && d.tabs.hasOnly(grantableTabs())
+        && d.active is bool;
+    }
+
+    // ================= أفراد العائلة =================
+    // بيانات عامة بدون أرقام كاملة
     match /persons/{personId} {
       allow read: if canViewTree() || isAdmin();
       // يُمنع حفظ الرقم الكامل هنا؛ مكانه personsPrivate
-      allow create: if isAdmin() && !('phone' in request.resource.data);
-      allow update: if isAdmin()
+      allow create: if canAny(personEditorTabs()) && !('phone' in request.resource.data);
+      allow update: if canAny(personEditorTabs())
         && (!('phone' in request.resource.data)
             || ('phone' in resource.data && request.resource.data.phone == resource.data.phone));
-      allow delete: if isAdmin();
+      allow delete: if canAny(['persons', 'tree', 'reception']);
     }
 
-    // ---- أرقام الجوال الكاملة: المدير فقط ----
+    // ---- أرقام الجوال الكاملة ----
+    // القراءة: المالك فقط. الكتابة: من يعدّل الأشخاص (ليحفظ الرقم دون أن يراه).
     match /personsPrivate/{personId} {
-      allow read, write: if isAdmin();
+      allow read: if isOwner();
+      // المالك بلا قيود (كما كان سابقاً). الحسابات: حقل الرقم فقط وبحجم معقول.
+      allow create, update: if isOwner() || (
+        canAny(personEditorTabs())
+        && request.resource.data.keys().hasOnly(['phone'])
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() <= 30
+      );
+      allow delete: if canAny(['persons', 'tree', 'reception']);
     }
 
     // ---- العلامات التجارية: رقم النشاط معروض عمداً للتواصل ----
+    // الموافقة على طلب علامة تجارية تُنشئ علامة، فتبويب الطلبات يكتب هنا أيضاً.
     match /businesses/{bizId} {
       allow read: if canViewTree() || isAdmin();
-      allow write: if isAdmin();
+      allow write: if canAny(['biz', 'requests']);
     }
 
-    // ---- عدّاد المعرّفات ووقت آخر نسخة احتياطية: المدير فقط ----
+    // ---- عدّاد المعرّفات، وقت النسخة الاحتياطية، بيانات الحضور ----
+    // كل مدير يحتاجه (إضافة أي شخص تستهلك معرّفاً جديداً)
     match /meta/{docId} {
       allow read, write: if isAdmin();
     }
 
-    // ---- سجل نشاط المدير: إضافة وقراءة فقط، لا تعديل ولا حذف (حتى من المدير) ----
+    // ---- سجل نشاط المدير: إضافة وقراءة فقط، لا تعديل ولا حذف (حتى من المالك) ----
+    // كل مدير يُسجَّل نشاطه باسمه، لكن القراءة للمالك ولمن مُنح تبويب السجل.
     match /adminLog/{logId} {
-      allow read: if isAdmin();
+      allow read: if canAny(['log']);
       allow create: if isAdmin()
         && request.resource.data.by == request.auth.token.email
         && request.resource.data.at == request.time
@@ -74,10 +150,10 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // ---- الطلبات: الزائر يرسل فقط، والمدير يراجع ----
+    // ---- الطلبات: الزائر يرسل فقط، ومن يملك تبويب الطلبات يراجع ----
     match /requests/{requestId} {
-      allow read, update, delete: if isAdmin();
-      allow create: if isAdmin() || (
+      allow read, update, delete: if canAny(['requests']);
+      allow create: if canAny(['requests']) || (
         canViewTree()
         && request.resource.data.requestStatus == 'pending'
         && request.resource.data.requestType in ['add', 'addBatch', 'update', 'business']
