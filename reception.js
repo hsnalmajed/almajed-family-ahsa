@@ -823,6 +823,11 @@
 
   let wired = false;
   window.Reception = {
+    // يفتح شخصاً مباشرة (يُستدعى من «البيانات الناقصة» في تبويب جمع البيانات)
+    open(id) {
+      this.onShow();
+      if (byId(id)) select(id);
+    },
     onShow() {
       if (!wired) {
         wired = true;

@@ -447,8 +447,251 @@ function computeBranches() {
   return arr;
 }
 
+// =====================================================================
+// اكتمال البيانات (أعلى تبويب «جمع البيانات»)
+// من ينقصه ماذا، ومن نتصل به للوصول إليه، والأسماء المتشابهة / المكررة.
+// قراءة فقط — لا يكتب شيئاً في قاعدة البيانات.
+// =====================================================================
+const DQ_TYPES = [
+  { key: 'phone',  label: '📞 الجوال' },
+  { key: 'mother', label: '👩 الأم' },
+  { key: 'spouse', label: '💍 الزوج / الزوجة' },
+  { key: 'photo',  label: '📷 الصورة' }
+];
+const DQ_CORE = ['phone', 'mother', 'spouse'];      // تُحسب بها نسبة الاكتمال (الصورة اختيارية)
+const dq = { view: 'missing', types: new Set(DQ_CORE), branch: '', q: '', limit: 60, wired: false };
+
+// ما ينقص هذا الشخص (الجوال لا يُطلب من المتوفى، والصورة للذكور فقط كما في الموقع)
+function dqMissingOf(p) {
+  const out = [];
+  if (p.status !== 'death' && !hasPhoneAdmin(p)) out.push('phone');
+  if (isNumericParent(p.parentKey) && personsByDisplayIdAdmin[String(p.parentKey)]
+      && p.motherId == null && !p.motherName) out.push('mother');
+  if (isMarriedAdmin(p) && !personFamiliesAdmin(p).length
+      && !(Array.isArray(p.spouseLinks) && p.spouseLinks.length)) out.push('spouse');
+  if (p.gender !== 'female' && !safeImgSrc(p.photoURL)) out.push('photo');
+  return out;
+}
+
+function dqChildrenMap() {
+  const m = new Map();
+  allPersonsAdmin.forEach(p => {
+    const k = String(p.parentKey || '');
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(p);
+  });
+  return m;
+}
+
+// أقرب قريب لديه رقم جوال — للوصول إلى من لا رقم له
+function dqContactFor(p, kidsMap) {
+  const her = p.gender === 'female';
+  const w = (m, f) => (her ? f : m);
+  const byId = personsByDisplayIdAdmin;
+  const f = isNumericParent(p.parentKey) ? byId[String(p.parentKey)] : null;
+  const gf = f && isNumericParent(f.parentKey) ? byId[String(f.parentKey)] : null;
+  const kidsOf = x => (x ? (kidsMap.get(String(x.displayId)) || []) : []);
+  const cands = [];
+  if (f) cands.push([w('أبوه', 'أبوها'), f]);
+  kidsOf(f).filter(s => s.displayId !== p.displayId)
+    .forEach(s => cands.push([s.gender === 'female' ? w('أخته', 'أختها') : w('أخوه', 'أخوها'), s]));
+  kidsOf(p).forEach(c => cands.push([c.gender === 'female' ? w('ابنته', 'ابنتها') : w('ابنه', 'ابنها'), c]));
+  if (gf) cands.push([w('جده', 'جدها'), gf]);
+  kidsOf(gf).filter(u => f && u.displayId !== f.displayId && u.gender !== 'female')
+    .forEach(u => cands.push([w('عمه', 'عمها'), u]));
+  // أقرب اثنين لديهما رقم — بديل إن لم يرد الأول
+  return cands.filter(([, x]) => x.status !== 'death' && hasPhoneAdmin(x)).slice(0, 2)
+    .map(([rel, person]) => ({ rel, person }));
+}
+
+function dqPhoneHtml(x) {
+  const shown = personPhoneForViewer(x);
+  if (!shown) return '';
+  if (!isOwner()) return `<span dir="ltr">${escapeHtml(shown)}</span>`;
+  const wa = toWhatsAppNumberAdmin(x.phone);
+  return `<span dir="ltr">${escapeHtml(shown)}</span>${wa
+    ? ` <a class="dq-wa" href="https://wa.me/${wa}" target="_blank" rel="noopener" title="واتساب">واتساب</a>` : ''}`;
+}
+
+function dqName(p, depth) {
+  return [p.firstName].concat(ancestorsOfAdmin(p, depth).map(a => a.firstName)).filter(Boolean).join(' ');
+}
+
+// المجموعات: «تكرار محتمل» = نفس الاسم تحت نفس الأب. «متشابهة» = نفس الاسم الثلاثي بآباء مختلفين.
+function dqSimilarGroups() {
+  const dupMap = new Map(), triMap = new Map();
+  allPersonsAdmin.forEach(p => {
+    if (!p.firstName) return;
+    const first = normalizeArabic(p.firstName);
+    if (isNumericParent(p.parentKey)) {
+      const dk = String(p.parentKey) + '|' + first;
+      if (!dupMap.has(dk)) dupMap.set(dk, []);
+      dupMap.get(dk).push(p);
+    }
+    const anc = ancestorsOfAdmin(p, 2);
+    if (anc.length < 2) return;
+    const tk = [first, normalizeArabic(anc[0].firstName), normalizeArabic(anc[1].firstName), p.gender].join('|');
+    if (!triMap.has(tk)) triMap.set(tk, []);
+    triMap.get(tk).push(p);
+  });
+  const dups = [...dupMap.values()].filter(g => g.length > 1);
+  const sims = [...triMap.values()].filter(g => g.length > 1 && new Set(g.map(x => String(x.parentKey))).size > 1);
+  return { dups, sims };
+}
+
+function dqBranchOf(p) { const h = branchHeadOf(p); return h ? String(h.displayId) : ''; }
+
+function renderDataQuality() {
+  const panel = document.getElementById('tab-panel-collect');
+  if (!panel || !panel.classList.contains('active')) return;     // لا نحسب والتبويب مخفي
+  if (!dq.wired) wireDataQuality();
+  const people = allPersonsAdmin;
+  const kidsMap = dqChildrenMap();
+  const branches = computeBranches();
+
+  // ---- الملخّص (الأحياء فقط) ----
+  const alive = people.filter(p => p.status !== 'death');
+  const missMap = new Map(people.map(p => [p.displayId, dqMissingOf(p)]));
+  const complete = alive.filter(p => !missMap.get(p.displayId).some(k => DQ_CORE.includes(k))).length;
+  const pct = alive.length ? Math.round((complete / alive.length) * 100) : 0;
+  const typeCount = k => people.filter(p => missMap.get(p.displayId).includes(k)).length;
+  document.getElementById('dq-summary').innerHTML = `
+    <div class="dq-meter">
+      <div class="dq-meter-top">
+        <span class="dq-pct">${pct}%</span>
+        <span class="dq-meter-label">من الأحياء بياناتهم الأساسية مكتملة<br><small>${complete} من ${alive.length} — الجوال، الأم، والزوج أو الزوجة</small></span>
+      </div>
+      <div class="dq-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
+    </div>`;
+
+  // ---- أزرار أنواع النقص ----
+  document.getElementById('dq-types').innerHTML = DQ_TYPES.map(t => `
+    <button type="button" class="dq-type ${dq.types.has(t.key) ? 'on' : ''}" data-dqtype="${t.key}" aria-pressed="${dq.types.has(t.key)}">
+      ${t.label} <i>${typeCount(t.key)}</i></button>`).join('');
+
+  // ---- الفروع ----
+  const sel = document.getElementById('dq-branch');
+  const branchMissing = b => b.members.filter(p => missMap.get(p.displayId).some(k => dq.types.has(k))).length;
+  sel.innerHTML = `<option value="">كل الفروع</option>` + branches.map(b =>
+    `<option value="${b.head.displayId}" ${dq.branch === String(b.head.displayId) ? 'selected' : ''}>فرع ${escapeHtml(b.head.firstName)} (#${b.head.displayId}) — ${branchMissing(b)} ناقص</option>`).join('');
+
+  // ---- التصفية ----
+  const q = normalizeArabic(dq.q.trim());
+  const tokens = q ? q.split(' ').filter(Boolean).slice(0, 4) : [];
+  const matchQ = p => !tokens.length || (/^\d+$/.test(tokens[0]) ? String(p.displayId) === tokens[0] : matchNameTokensAdmin(p, tokens));
+  const inBranch = p => !dq.branch || dqBranchOf(p) === dq.branch;
+
+  const missingList = people
+    .filter(p => missMap.get(p.displayId).some(k => dq.types.has(k)) && inBranch(p) && matchQ(p))
+    .sort((a, b) => missMap.get(b.displayId).length - missMap.get(a.displayId).length || a.displayId - b.displayId);
+  document.getElementById('dq-miss-count').textContent = missingList.length;
+
+  const groups = dqSimilarGroups();
+  const groupOk = g => g.some(p => inBranch(p) && matchQ(p));
+  const dups = groups.dups.filter(groupOk), sims = groups.sims.filter(groupOk);
+  document.getElementById('dq-sim-count').textContent = dups.length + sims.length;
+
+  document.querySelectorAll('[data-dqview]').forEach(b => b.classList.toggle('active', b.dataset.dqview === dq.view));
+  document.getElementById('dq-types').hidden = dq.view !== 'missing';
+
+  const box = document.getElementById('dq-list');
+  if (dq.view === 'missing') box.innerHTML = dqMissingHtml(missingList, missMap, kidsMap);
+  else box.innerHTML = dqSimilarHtml(dups, sims);
+}
+
+function dqFixButton(p) {
+  if (canTab('reception')) return `<button type="button" class="btn btn-primary btn-sm" data-dqfix="${p.displayId}">إكمال في الاستقبال</button>`;
+  if (canTab('persons') || canTab('tree')) return `<button type="button" class="btn btn-secondary btn-sm" data-dqedit="${p.displayId}">تعديل</button>`;
+  return '';
+}
+
+function dqMissingHtml(list, missMap, kidsMap) {
+  if (!dq.types.size) return '<div class="dq-empty">اختر نوعاً واحداً على الأقل مما ينقص.</div>';
+  if (!list.length) return '<div class="dq-empty">✓ لا أحد ينقصه شيء مما اخترت.</div>';
+  const label = Object.fromEntries(DQ_TYPES.map(t => [t.key, t.label]));
+  const rows = list.slice(0, dq.limit).map(p => {
+    const miss = missMap.get(p.displayId);
+    const needContact = miss.includes('phone');
+    const cs = needContact ? dqContactFor(p, kidsMap) : [];
+    return `
+      <div class="dq-row">
+        <div class="dq-who">
+          <div class="dq-name">${escapeHtml(dqName(p, 3))} <span class="dq-id">${p.displayId}</span>${p.status === 'death' ? ' <span class="dq-dead">متوفى</span>' : ''}</div>
+          <div class="dq-miss">${miss.map(k => `<span class="dq-tag ${DQ_CORE.includes(k) ? '' : 'soft'}">${label[k]}</span>`).join('')}</div>
+          ${needContact ? `<div class="dq-contact">${cs.length
+            ? 'للتواصل: ' + cs.map(c => `${escapeHtml(c.rel)} <b>${escapeHtml(dqName(c.person, 1))}</b> ${dqPhoneHtml(c.person)}`).join('<span class="dq-sep"> · أو </span>')
+            : '<span class="dq-nocontact">لا يوجد قريب مسجّل برقم جوال</span>'}</div>`
+            : (hasPhoneAdmin(p) ? `<div class="dq-contact">جواله: ${dqPhoneHtml(p)}</div>` : '')}
+        </div>
+        <div class="dq-act">${dqFixButton(p)}</div>
+      </div>`;
+  }).join('');
+  const more = list.length > dq.limit
+    ? `<button type="button" class="btn btn-secondary dq-more" data-dqmore="1">عرض المزيد (${list.length - dq.limit} متبقٍ)</button>` : '';
+  return rows + more;
+}
+
+function dqSimilarHtml(dups, sims) {
+  if (!dups.length && !sims.length) return '<div class="dq-empty">✓ لا توجد أسماء متشابهة أو مكررة.</div>';
+  const member = p => {
+    const motherTxt = p.motherId != null
+      ? ((personsByDisplayIdAdmin[String(p.motherId)] || {}).firstName || p.motherName || '')
+      : (p.motherName || '');
+    const facts = [
+      motherTxt ? 'الأم: ' + motherTxt : '',
+      personPhoneForViewer(p) ? '📞 ' + personPhoneForViewer(p) : '',
+      p.status === 'death' ? 'متوفى' : '',
+      'فرع ' + (branchHeadOf(p) || {}).firstName
+    ].filter(Boolean);
+    return `
+      <div class="dq-mem">
+        <div><b>${escapeHtml(dqName(p, 4))}</b> <span class="dq-id">${p.displayId}</span></div>
+        <div class="dq-facts">${facts.map(escapeHtml).join(' · ')}</div>
+        <div class="dq-act">${dqFixButton(p)}</div>
+      </div>`;
+  };
+  const card = (g, dup) => `
+    <div class="dq-group ${dup ? 'is-dup' : ''}">
+      <div class="dq-group-head">${dup
+        ? `⚠️ تكرار محتمل: «${escapeHtml(g[0].firstName)}» مسجّل ${g.length} مرات تحت نفس الأب`
+        : `«${escapeHtml(dqName(g[0], 2))}» — ${g.length} أشخاص مختلفون بنفس الاسم الثلاثي`}</div>
+      <p class="dq-group-hint">${dup
+        ? 'غالباً أُضيف نفس الشخص مرتين. تأكّد ثم احذف الزائد من «كل الأشخاص».'
+        : 'للتمييز بينهم انظر الاسم الرابع والخامس، والأم، والفرع. اسأل الشخص عن جده الثاني.'}</p>
+      ${g.map(member).join('')}
+    </div>`;
+  return dups.map(g => card(g, true)).join('') + sims.map(g => card(g, false)).join('');
+}
+
+function wireDataQuality() {
+  dq.wired = true;
+  const panel = document.getElementById('tab-panel-collect');
+  panel.addEventListener('click', e => {
+    const v = e.target.closest('[data-dqview]');
+    if (v) { dq.view = v.dataset.dqview; dq.limit = 60; return renderDataQuality(); }
+    const t = e.target.closest('[data-dqtype]');
+    if (t) { const k = t.dataset.dqtype; dq.types.has(k) ? dq.types.delete(k) : dq.types.add(k); dq.limit = 60; return renderDataQuality(); }
+    if (e.target.closest('[data-dqmore]')) { dq.limit += 60; return renderDataQuality(); }
+    const fix = e.target.closest('[data-dqfix]');
+    if (fix) {
+      switchTab('reception');
+      if (window.Reception && window.Reception.open) window.Reception.open(fix.dataset.dqfix);
+      return;
+    }
+    const ed = e.target.closest('[data-dqedit]');
+    if (ed) { const p = personsByDisplayIdAdmin[ed.dataset.dqedit]; if (p) openAdminEditModal(p); }
+  });
+  document.getElementById('dq-branch').addEventListener('change', e => { dq.branch = e.target.value; dq.limit = 60; renderDataQuality(); });
+  let tmr;
+  document.getElementById('dq-q').addEventListener('input', e => {
+    clearTimeout(tmr);
+    tmr = setTimeout(() => { dq.q = e.target.value; dq.limit = 60; renderDataQuality(); }, 200);
+  });
+}
+
 // معاينة الفروع في التبويب
 function renderCollectPreview() {
+  renderDataQuality();
   const box = document.getElementById('collect-branches-preview');
   if (!box) return;
   if (!allPersonsAdmin.length) { box.innerHTML = '<div class="empty-state">لا توجد بيانات بعد.</div>'; return; }
@@ -2332,9 +2575,9 @@ function renderPersonsList(list) {
 // ---------------------------------------------------------------------
 // تصفية جدول «كل الأشخاص»: بحث بالمعرّف أو الاسم + الجنس + الحالة الاجتماعية + الحالة
 // ---------------------------------------------------------------------
+// آخر 4 أرقام تُحفظ دائماً مع الرقم الكامل، فوجودها يكفي — حتى قبل وصول الأرقام الخاصة للمالك
 function hasPhoneAdmin(p) {
-  if (!isOwner()) return !!p.phoneLast4;
-  return String(p.phone || '').replace(/\D/g, '').length >= 5;
+  return String(p.phone || '').replace(/\D/g, '').length >= 5 || !!p.phoneLast4;
 }
 function isMarriedAdmin(p) {
   return p.maritalStatus === 'married'

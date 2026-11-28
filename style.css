@@ -2700,3 +2700,63 @@ header.site-header p.hdr-tagline { color: var(--muted); font-size: 1rem; font-we
   .acc-row { grid-template-columns: 1fr; }
   .acc-actions { grid-column: 1; grid-row: auto; justify-content: flex-start; }
 }
+
+/* =====================================================================
+   اكتمال البيانات (تبويب جمع البيانات)
+   ===================================================================== */
+.dq { display: grid; gap: 12px; margin-bottom: 26px; }
+.dq [hidden] { display: none !important; }
+.dq-meter { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.dq-meter-top { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.dq-pct { font-size: 2.1rem; font-weight: 800; color: var(--primary); font-variant-numeric: tabular-nums; line-height: 1; }
+.dq-meter-label { font-weight: 700; color: var(--primary-dark); line-height: 1.45; }
+.dq-meter-label small { font-weight: 500; color: var(--muted); }
+.dq-bar { height: 9px; background: #efe9da; border-radius: 99px; overflow: hidden; }
+.dq-bar span { display: block; height: 100%; background: linear-gradient(90deg, var(--primary), #2f8a5c); border-radius: 99px; }
+.dq-views { justify-self: start; }
+.dq-filters { display: grid; gap: 8px; }
+.dq-types { display: flex; flex-wrap: wrap; gap: 6px; }
+.dq-type {
+  font-family: inherit; cursor: pointer; font-size: .84rem; font-weight: 700;
+  border: 1.5px solid var(--border); background: #fff; color: var(--muted);
+  border-radius: 999px; padding: 5px 12px; display: inline-flex; align-items: center; gap: 6px;
+}
+.dq-type i { font-style: normal; font-size: .74rem; background: var(--bg); border-radius: 999px; padding: 0 7px; font-variant-numeric: tabular-nums; }
+.dq-type.on { border-color: #d8a39d; background: #fbecea; color: #a33c34; }
+.dq-type.on i { background: #fff; }
+.dq-filter-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+@media (max-width: 560px) { .dq-filter-row { grid-template-columns: 1fr; } }
+.dq-select, .dq-search {
+  width: 100%; font-family: inherit; font-size: .9rem; padding: 9px 11px;
+  border: 1px solid var(--border); border-radius: 9px; background: #fff; color: var(--text);
+}
+.dq-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center;
+  background: #fff; border: 1px solid var(--border); border-radius: 11px; padding: 10px 13px; margin-bottom: 7px;
+}
+@media (max-width: 560px) { .dq-row { grid-template-columns: 1fr; } }
+.dq-who { min-width: 0; }
+.dq-name { font-weight: 800; color: var(--primary-dark); overflow-wrap: anywhere; }
+.dq-id { font-size: .74rem; font-weight: 800; color: var(--gold-dark); background: var(--gold-light); border-radius: 6px; padding: 1px 7px; font-variant-numeric: tabular-nums; }
+.dq-dead { font-size: .72rem; color: var(--muted); }
+.dq-miss { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.dq-tag { font-size: .74rem; font-weight: 700; color: #a33c34; background: #fbecea; border-radius: 999px; padding: 1px 9px; }
+.dq-tag.soft { color: var(--muted); background: var(--bg); }
+.dq-contact { font-size: .82rem; color: var(--muted); margin-top: 5px; overflow-wrap: anywhere; }
+.dq-contact b { color: var(--text); }
+.dq-nocontact { color: #a33c34; }
+.dq-wa { color: #128c3e; font-weight: 700; font-size: .78rem; background: #eafaf0; border: 1px solid #b7e6c8; border-radius: 999px; padding: 0 8px; text-decoration: none; }
+.dq-act { display: flex; gap: 6px; }
+.dq-more { width: 100%; margin-top: 4px; }
+.dq-empty { color: var(--muted); padding: 16px 4px; font-size: .92rem; }
+.dq-group { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+.dq-group.is-dup { border-color: #e3b7b1; background: #fffaf9; }
+.dq-group-head { font-weight: 800; color: var(--primary-dark); }
+.dq-group.is-dup .dq-group-head { color: #a33c34; }
+.dq-group-hint { margin: 3px 0 8px; font-size: .8rem; color: var(--muted); }
+.dq-mem { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); }
+.dq-mem > div:first-child { overflow-wrap: anywhere; }
+.dq-mem .dq-facts { grid-column: 1; font-size: .8rem; color: var(--muted); }
+.dq-mem .dq-act { grid-column: 2; grid-row: 1 / span 2; }
+@media (max-width: 560px) { .dq-mem { grid-template-columns: 1fr; } .dq-mem .dq-act { grid-column: 1; grid-row: auto; } }
+.dq-excel-title { font-size: 1rem; color: var(--primary-dark); margin: 4px 0 8px; padding-top: 16px; border-top: 1px solid var(--border); }
