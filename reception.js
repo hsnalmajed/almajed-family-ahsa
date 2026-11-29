@@ -1,833 +1,839 @@
 // =====================================================================
 // تبويب «الاستقبال» — لاجتماعات العائلة
-// عند وصول الشخص: ابحث عنه برقمه أو اسمه، أكمل بياناته وبيانات أسرته، ثم سلّمه بطاقته:
-//   • بياناته: الجوال، الميلاد، الحالة الاجتماعية، الزوجات (من العائلة أو من خارجها)
-//   • أبناؤه وبناته (للذكر المتزوج) مع تحديد أمّهم
-//   • والده: الحالة، الجوال، الزوجات، وأم الشخص
-//   • إخوانه وأخواته: الحالة، الجوال، الميلاد، الزواج، الأم، وأبناؤهم
-// كل التعديلات تُحفظ مرة واحدة بزر «حفظ كل التعديلات» وتنعكس على الشجرة (المدير فقط حسب قواعد الحماية).
+// عند وصول الشخص: ابحث عنه، ثم مرّ معه على صفحات قصيرة بالترتيب:
+//   1. التأكد من الشخص (للأسماء المتشابهة)   2. بياناته   3. والداه
+//   4. زوجاته / زوجها   5. أبناؤه وبناته (وزواجهم وأحفاده)   6. إخوانه (اختياري)
+//   7. المراجعة والحفظ — ثم تسليم البطاقة.
+// كل التعديلات تُجمع في «مسودة» داخل المتصفح، ولا يُكتب شيء في الشجرة إلا عند «حفظ».
+// عند الحفظ يُسجَّل للشخص «آخر تحقق» (verifiedAt / verifiedBy).
 // يعتمد على دوال لوحة المدير في admin.js.
 // =====================================================================
 (function () {
-  let currentId = null;              // المعرّف المعروض حالياً
-  let attendance = {};               // displayId -> { at, by } لتسليم البطاقات اليوم
-  let attendanceUnsub = null;
-  // كل التعديلات غير المحفوظة (تُحفظ كلها بزر واحد في الأسفل):
-  const ov = {};                     // displayId -> { phone, status, married, mother } الحقول المعدّلة فقط
-  const pendingSpouses = {};         // displayId -> { links: [{id,name}], fams: [name] } بعد أي تعديل على الزوجات
-  const queue = {};                  // displayId للأب -> [{ name, gender, mother }] أبناء جدد يُضافون عند الحفظ
-  let saving = false;
-  const toDelete = new Set();        // displayId لأشخاص سيُحذفون عند الحفظ (أُضيفوا بالخطأ)
-  const openAdd = new Set();         // خانات الإضافة المفتوحة بزر «+» (sp:رقم، kids:رقم)
+  'use strict';
 
-  const todayKey = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD بتوقيت الجهاز
-  const attendanceRef = () => db.collection('meta').doc('attendance_' + todayKey());
   const $ = id => document.getElementById(id);
-  const byId = id => (typeof personsByDisplayIdAdmin !== 'undefined' ? personsByDisplayIdAdmin[String(id)] : null);
-  const fullName = p => [p.firstName].concat(ancestorsOfAdmin(p).map(a => a.firstName)).filter(Boolean).join(' ');
-  const shortName = p => [p.firstName].concat(ancestorsOfAdmin(p, 2).map(a => a.firstName)).filter(Boolean).join(' ');
-  const fatherOf = p => (p && p.parentKey && /^\d+$/.test(String(p.parentKey))) ? byId(p.parentKey) : null;
-  const childrenOf = p => allPersonsAdmin
-    .filter(c => String(c.parentKey) === String(p.displayId))
-    .sort((a, b) => (Number(a.displayId) || 0) - (Number(b.displayId) || 0));
-  const isFemale = p => p && p.gender === 'female';
   const esc = s => escapeHtml(String(s == null ? '' : s));
+  const nrm = s => normalizeArabic(String(s || ''));
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const isNew = id => String(id).startsWith('n');
+  const asId = v => (/^\d+$/.test(String(v)) ? Number(v) : String(v));
+  const realP = id => (typeof personsByDisplayIdAdmin !== 'undefined' ? personsByDisplayIdAdmin[String(id)] : null) || null;
+  const ownerView = () => !window.AdminRole || window.AdminRole.isOwner();
+  const myEmail = () => (auth.currentUser && auth.currentUser.email) || '';
 
   // ------------------------------------------------------------------
-  // البحث عن الأشخاص
+  // المسودة: نسخة قابلة للتعديل من كل شخص نلمسه، وأشخاص جدد بأرقام مؤقتة (n1, n2…)
+  // wives / mother: {in: رقم} من العائلة، أو {out: 'العائلة'} من خارجها، أو {raw: نص قديم}
   // ------------------------------------------------------------------
-  function search(q, opts) {
-    opts = opts || {};
-    q = String(q || '').trim();
-    if (!q) return [];
-    let list;
-    if (/^\d+$/.test(q)) list = allPersonsAdmin.filter(p => String(p.displayId) === q);
-    else {
-      const tokens = normalizeArabic(q).split(' ').filter(Boolean).slice(0, 3);
-      const rank = p => { const n = normalizeArabic(p.firstName); return n === tokens[0] ? 0 : (n.startsWith(tokens[0]) ? 1 : 2); };
-      list = allPersonsAdmin
-        .filter(p => p.firstName && matchNameTokensAdmin(p, tokens))
-        .sort((a, b) => rank(a) - rank(b) || (Number(a.displayId) - Number(b.displayId)));
+  let D = {}, O = {}, tempN = 1;
+  let view = { id: null, step: 0, done: null };
+  let openCards = new Set();
+  let kidMother = {};
+  let S = null;                      // حالة النافذة السفلية
+  let saving = false;
+  let attendance = {}, attendanceUnsub = null;
+
+  function toDraft(p) {
+    let mother = null;
+    if (p.motherId != null && p.motherId !== '') mother = { in: Number(p.motherId) };
+    else if (p.motherName) {
+      const m = /^من عائلة (.+)$/.exec(p.motherName);
+      mother = m ? { out: m[1].trim() } : { raw: p.motherName };
     }
-    if (opts.gender) list = list.filter(p => p.gender === opts.gender);
-    if (opts.exclude) list = list.filter(p => String(p.displayId) !== String(opts.exclude));
-    return list.slice(0, opts.limit || 40);
-  }
-
-  function renderResults() {
-    const box = $('rc-results');
-    const q = $('rc-search').value;
-    if (!q.trim()) { box.style.display = 'none'; box.innerHTML = ''; return; }
-    const list = search(q);
-    if (!list.length) {
-      box.innerHTML = '<div class="rc-noresult">لا يوجد شخص بهذا الرقم أو الاسم</div>';
-      box.style.display = 'block';
-      return;
-    }
-    box.innerHTML = list.map(p => `
-      <button type="button" class="rc-item" data-id="${Number(p.displayId)}">
-        <img src="${safeImgSrc(p.photoURL, defaultAvatarAdmin(p.gender))}" alt="">
-        <span class="rc-item-name"><b>${esc(p.firstName)}</b> ${esc(ancestorsOfAdmin(p, 2).map(a => a.firstName).filter(Boolean).join(' '))}</span>
-        ${attendance[p.displayId] ? '<span class="rc-item-done" title="استلم بطاقته">✅</span>' : ''}
-        ${p.status === 'death' ? '<span class="rc-item-dead">متوفى</span>' : ''}
-        <span class="rc-item-id">${Number(p.displayId)}</span>
-      </button>`).join('');
-    box.style.display = 'block';
-    box.querySelectorAll('.rc-item').forEach(b => b.addEventListener('click', () => select(b.dataset.id)));
-  }
-
-  function select(id) {
-    if (currentId && String(id) !== currentId && !saving) {
-      const n = pendingCount();
-      if (n && !confirm(`لديك ${n} تعديل غير محفوظ.\nإذا انتقلت الآن ستُلغى هذه التعديلات.\n\nالانتقال بدون حفظ؟`)) return;
-      if (n) clearAllPending();
-    }
-    currentId = String(id);
-    $('rc-results').style.display = 'none';
-    $('rc-search').value = '';
-    renderPanel();
-    $('rc-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
-  function clearAllPending() {
-    [ov, pendingSpouses, queue].forEach(o => Object.keys(o).forEach(k => delete o[k]));
-    toDelete.clear();
-  }
-
-  // ------------------------------------------------------------------
-  // القيم: المعدّلة (غير محفوظة) أو المحفوظة في الشجرة
-  // ------------------------------------------------------------------
-  function savedSpouses(p) {
     return {
-      links: (Array.isArray(p.spouseLinks) ? p.spouseLinks : []).map(l => ({ id: Number(l.id), name: l.name || '' })),
-      fams: personFamiliesAdmin(p).slice()
+      id: Number(p.displayId), docId: p.id, name: p.firstName || '', g: p.gender === 'female' ? 'f' : 'm',
+      father: isNumericParent(p.parentKey) ? Number(p.parentKey) : null,
+      status: p.status === 'death' ? 'death' : 'alive',
+      married: isMarriedAdmin(p),
+      phone: ownerView() ? String(p.phone || '') : '',      // الحساب المُضاف لا يرى الرقم: الفارغ = بلا تغيير
+      last4: p.phoneLast4 || '',
+      wives: [
+        ...(Array.isArray(p.spouseLinks) ? p.spouseLinks : []).map(l => ({ in: Number(l.id) })),
+        ...personFamiliesAdmin(p).map(f => ({ out: f }))
+      ],
+      mother,
+      verifiedAt: p.verifiedAt || null, verifiedBy: p.verifiedBy || '',
+      photo: p.photoURL || ''
     };
   }
-  // للقراءة: التعديل إن وُجد، وإلا المحفوظ
-  function spouseState(p) { return pendingSpouses[String(p.displayId)] || savedSpouses(p); }
-  // للتعديل: يُنشئ نسخة قابلة للتعديل
-  function editSpouses(p) {
-    const k = String(p.displayId);
-    if (!pendingSpouses[k]) pendingSpouses[k] = savedSpouses(p);
-    return pendingSpouses[k];
+  function get(id) {
+    if (id == null) return null;
+    id = asId(id);
+    if (D[id]) return D[id].removed ? null : D[id];
+    const r = realP(id);
+    if (!r) return null;
+    D[id] = toDraft(r); O[id] = clone(D[id]);
+    return D[id];
   }
+  function resetDraft() { D = {}; O = {}; tempN = 1; openCards = new Set(); kidMother = {}; }
 
-  function base(p, f) {
-    switch (f) {
-      case 'phone': return String(p.phone || '');
-      case 'status': return p.status === 'death' ? 'death' : 'alive';
-      case 'married': { const s = savedSpouses(p); return isMarriedAdmin(p) || s.links.length + s.fams.length > 0; }
-      case 'mother': return motherValueOf(p, fatherOf(p));
-    }
+  const her = d => d.g === 'f';
+  const W = (d, m, f) => (her(d) ? f : m);
+  const hasPhone = d => !!(String(d.phone || '').replace(/\D/g, '').length >= 5 || (!d.phone && d.last4));
+  function chain(d, n) {
+    const out = [d.name]; let f = get(d.father), guard = 0;
+    while (f && out.length < n && guard++ < 60) { out.push(f.name); f = get(f.father); }
+    return out.join(' ');
   }
-  function val(p, f) {
-    const o = ov[String(p.displayId)];
-    return o && f in o ? o[f] : base(p, f);
+  function kidsOf(id) {
+    const ids = new Set();
+    allPersonsAdmin.filter(c => String(c.parentKey) === String(id)).forEach(c => ids.add(Number(c.displayId)));
+    Object.values(D).filter(d => isNew(d.id) && !d.removed && String(d.father) === String(id)).forEach(d => ids.add(d.id));
+    return [...ids].map(get).filter(Boolean)
+      .sort((a, b) => (isNew(a.id) - isNew(b.id)) || (Number(a.id) - Number(b.id)) || String(a.id).localeCompare(String(b.id)));
   }
-  function setVal(p, f, v) {
-    const k = String(p.displayId);
-    (ov[k] = ov[k] || {})[f] = v;
+  const idTag = d => isNew(d.id) ? '<span class="rw-id new">جديد</span>' : `<span class="rw-id">${d.id}</span>`;
+  const sameSp = (a, b) => (a.in != null && b.in != null && String(a.in) === String(b.in)) || (a.out && b.out && nrm(a.out) === nrm(b.out));
+  function spLabel(w, n) {
+    if (!w) return '';
+    if (w.in != null) { const x = get(w.in); return x ? chain(x, n || 3) + (isNew(x.id) ? (her(x) ? ' (جديدة)' : ' (جديد)') : '') : '#' + w.in; }
+    if (w.out) return 'من عائلة ' + w.out;
+    return w.raw || '';
+  }
+  function phoneShown(d) {
+    if (d.phone) return d.phone;
+    return d.last4 ? '•••• ' + d.last4 : '';
+  }
+  function fmtDate(ts) {
+    try { const d = ts && ts.toDate ? ts.toDate() : (ts ? new Date(ts) : null); return d ? d.toLocaleDateString('ar-SA-u-nu-latn-ca-gregory', { year: 'numeric', month: 'short', day: 'numeric' }) : ''; }
+    catch (e) { return ''; }
   }
 
   // ------------------------------------------------------------------
-  // الأم: من زوجات الأب (المحفوظة أو المعدّلة حالياً)
+  // تعديلات المسودة
   // ------------------------------------------------------------------
-  function motherOptionsFor(father) {
-    if (!father) return [];
-    const st = spouseState(father);
-    return [
-      ...st.links.map(l => {
-        const nm = l.name || (byId(l.id) ? byId(l.id).firstName : '');
-        return { value: 'id:' + l.id, mid: Number(l.id), mname: nm, label: `${nm} (${l.id})` };
-      }),
-      ...st.fams.map(f => ({ value: 'fam:' + f, mid: null, mname: 'من عائلة ' + f, label: 'من عائلة ' + f }))
-    ];
-  }
-  function motherValueOf(p, father) {
-    if (p.motherId != null && p.motherId !== '') return 'id:' + Number(p.motherId);
-    if (p.motherName) {
-      const o = motherOptionsFor(father).find(x => x.mname === p.motherName);
-      if (o) return o.value;
-      const m = /^من عائلة (.+)$/.exec(p.motherName);
-      return m ? 'fam:' + m[1] : '';
+  function addSpouse(p, w) {
+    if (p.wives.some(x => sameSp(x, w))) return;
+    if (her(p)) p.wives = [w]; else p.wives.push(w);
+    p.married = true;
+    if (w.in != null) {                       // ربط تبادلي داخل المسودة
+      const o = get(w.in);
+      if (o && !o.wives.some(x => String(x.in) === String(p.id))) { o.wives.push({ in: p.id }); o.married = true; }
     }
+  }
+  function removeSpouse(p, i) {
+    const w = p.wives[i]; if (!w) return;
+    p.wives.splice(i, 1);
+    if (w.in != null) { const o = get(w.in); if (o) o.wives = o.wives.filter(x => String(x.in) !== String(p.id)); }
+  }
+  // اختيار الأم يجعلها زوجةً للأب تلقائياً إن لم تكن مسجّلة
+  function setMother(c, w) {
+    c.mother = w;
+    const f = get(c.father);
+    if (f) addSpouse(f, w);
+  }
+  function createDraft(name, g, father) {
+    const id = 'n' + (tempN++);
+    D[id] = { id, docId: null, name, g, father: asId(father), status: 'alive', married: false, phone: '', last4: '', wives: [], mother: null, verifiedAt: null, verifiedBy: '', photo: '' };
+    return D[id];
+  }
+  function removeDraft(id) {
+    kidsOf(id).forEach(k => removeDraft(k.id));
+    const d = D[id]; if (!d) return;
+    Object.values(D).forEach(x => {                         // فك أي إشارة إليه
+      x.wives = x.wives.filter(w => String(w.in) !== String(id));
+      if (x.mother && String(x.mother.in) === String(id)) x.mother = null;
+    });
+    d.removed = true;
+  }
+
+  // ------------------------------------------------------------------
+  // الخطوات
+  // ------------------------------------------------------------------
+  function stepsFor(p) {
+    const s = [{ k: 'who', t: 'التأكد من الشخص' }, { k: 'self', t: W(p, 'بياناته', 'بياناتها') }];
+    if (get(p.father)) s.push({ k: 'parents', t: W(p, 'والداه', 'والداها') });
+    if (p.married) s.push({ k: 'spouse', t: W(p, 'زوجاته', 'زوجها') });
+    if (p.married && !her(p)) s.push({ k: 'kids', t: 'أبناؤه وبناته' });
+    if (get(p.father)) s.push({ k: 'sibs', t: W(p, 'إخوانه وأخواته', 'إخوانها وأخواتها') });
+    s.push({ k: 'review', t: 'المراجعة والحفظ' });
+    return s;
+  }
+  function stepMissing(p, k) {
+    if (k === 'self') return p.status !== 'death' && !hasPhone(p);
+    if (k === 'parents') return !p.mother;
+    if (k === 'spouse') return p.married && !p.wives.length;
+    if (k === 'kids') return p.wives.length > 0 && kidsOf(p.id).some(c => !c.mother);
+    return false;
+  }
+
+  // ------------------------------------------------------------------
+  // العرض
+  // ------------------------------------------------------------------
+  function render() {
+    const panel = $('rc-panel'); if (!panel) return;
+    if (view.done) { panel.innerHTML = doneHtml(); updateCheckinButton(); return; }
+    const p = get(view.id);
+    if (!p) { panel.innerHTML = emptyHtml(); return; }
+    const steps = stepsFor(p);
+    if (view.step >= steps.length) view.step = steps.length - 1;
+    const st = steps[view.step];
+    panel.innerHTML = `
+      <div class="rw">
+        <div class="rw-stepper">
+          <div class="rw-stepper-top"><span class="rw-step-t">${esc(st.t)}</span><span class="rw-step-n">الخطوة ${view.step + 1} من ${steps.length}</span></div>
+          <div class="rw-step-who">${esc(chain(p, 3))} · ${idTag(p)}</div>
+          <div class="rw-segs">${steps.map((s, i) => `<button type="button" class="${i < view.step ? 'done' : i === view.step ? 'cur' : ''}" data-rw="goto" data-i="${i}" title="${esc(s.t)}" aria-label="${esc(s.t)}">${stepMissing(p, s.k) ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
+          <div class="rw-seglabels">${steps.map((s, i) => `<span class="${i === view.step ? 'cur' : ''}">${esc(s.t.split(' ')[0])}</span>`).join('')}</div>
+        </div>
+        <div class="rw-page">${pageHtml(p, st.k)}</div>
+        ${navHtml(p, st.k)}
+      </div>`;
+    const af = panel.querySelector('[data-autofocus]');
+    if (af) setTimeout(() => af.focus({ preventScroll: true }), 30);
+  }
+  function emptyHtml() {
+    return `<div class="rc-empty"><div class="rc-empty-ico">🎫</div><div><b>ابحث عن الشخص عند وصوله</b></div>
+      <div>اكتب رقمه التعريفي أو اسمه، ثم مرّ معه على الصفحات بالترتيب — لا يُحفظ شيء حتى تضغط «حفظ» في آخر صفحة.</div></div>`;
+  }
+  function navHtml(p, k) {
+    if (k === 'who') return `<div class="rw-nav"><button type="button" class="btn btn-secondary" data-rw="cancel">ليس هو</button><button type="button" class="btn btn-primary rw-grow" data-rw="next">✓ نعم، هذا هو — ابدأ</button></div>`;
+    if (k === 'review') {
+      const n = changeList().length;
+      return `<div class="rw-nav"><button type="button" class="btn btn-secondary" data-rw="prev">→ السابق</button><button type="button" class="btn btn-primary rw-grow" data-rw="save" ${saving ? 'disabled' : ''}>${saving ? 'جارٍ الحفظ…' : (n ? `💾 حفظ ${n} تعديل` : '✓ تأكيد بدون تعديل')}</button></div>`;
+    }
+    return `<div class="rw-nav"><button type="button" class="btn btn-secondary" data-rw="prev">→ السابق</button><button type="button" class="btn btn-primary rw-grow" data-rw="next">${k === 'sibs' ? 'تخطي / التالي ←' : 'التالي ←'}</button></div>`;
+  }
+
+  function pageHtml(p, k) {
+    if (k === 'who') return whoHtml(p);
+    if (k === 'self') return `<div class="rw-box">${personFields(p, true)}</div>${p.married ? `<p class="rw-note">${her(p) ? 'زوجها' : 'زوجاته وأبناؤه'} في الصفحات التالية.</p>` : ''}`;
+    if (k === 'parents') return parentsHtml(p);
+    if (k === 'spouse') return spouseBox(p, true);
+    if (k === 'kids') return childrenHtml(p, p, false);
+    if (k === 'sibs') return childrenHtml(get(p.father), p, true);
+    if (k === 'review') return reviewHtml();
     return '';
   }
-  function resolveMother(father, v) {
-    if (!v) return { motherId: null, motherName: '' };
-    const o = motherOptionsFor(father).find(x => x.value === v);
-    if (o) return { motherId: o.mid, motherName: o.mname };
-    if (v.startsWith('id:')) { const w = byId(v.slice(3)); return { motherId: Number(v.slice(3)), motherName: w ? w.firstName : '' }; }
-    return { motherId: null, motherName: 'من عائلة ' + v.slice(4) };
-  }
-  function motherLabel(father, v) {
-    if (!v) return 'الأم غير محددة';
-    const o = motherOptionsFor(father).find(x => x.value === v);
-    return o ? o.label : resolveMother(father, v).motherName;
-  }
-  // قائمة اختيار الأم؛ القيمة الحالية تُضاف للقائمة إن لم تكن من زوجات الأب المسجّلات
-  function motherSelect(attrs, father, cur, emptyLabel) {
-    const opts = motherOptionsFor(father);
-    if (cur && !opts.some(o => o.value === cur)) opts.push({ value: cur, label: motherLabel(father, cur) });
-    return `<select class="rc-input rc-select" ${attrs} ${opts.length ? '' : 'disabled'} aria-label="الأم">
-      <option value="">${esc(opts.length ? (emptyLabel || 'الأم غير محددة') : 'أضف زوجات الأب أولاً')}</option>
-      ${opts.map(o => `<option value="${esc(o.value)}" ${o.value === cur ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
-    </select>`;
-  }
 
-  // ------------------------------------------------------------------
-  // محرّر الزوجات/الزوج: كل زوجة إما من العائلة (ربط بمعرّف) أو من خارجها (اسم العائلة)
-  // ------------------------------------------------------------------
-  function spouseEditorHtml(p) {
-    const female = isFemale(p);
-    const st = spouseState(p);
-    const total = st.links.length + st.fams.length;
-    const chips = [
-      ...st.links.map((l, i) => `<span class="rc-sp-chip in"><button type="button" class="rc-linkname" data-goto="${Number(l.id)}">${esc(l.name || (byId(l.id) ? byId(l.id).firstName : ''))} <i>${Number(l.id)}</i></button><small>من العائلة</small><button type="button" class="rc-x" data-del-link="${i}" aria-label="حذف">✕</button></span>`),
-      ...st.fams.map((f, i) => `<span class="rc-sp-chip out">من عائلة <b>${esc(f)}</b><button type="button" class="rc-x" data-del-fam="${i}" aria-label="حذف">✕</button></span>`)
-    ].join('');
+  function namesakes(p) {
+    const r = realP(p.id); if (!r) return [];
+    const k3 = x => { const a = ancestorsOfAdmin(x, 2); return a.length < 2 ? null : [x.firstName, a[0].firstName, a[1].firstName].map(nrm).join('|'); };
+    const key = k3(r); if (!key) return [];
+    const first = nrm(r.firstName);
+    return allPersonsAdmin
+      .filter(x => x.displayId !== r.displayId && x.gender === r.gender && nrm(x.firstName) === first && k3(x) === key)
+      .map(x => get(x.displayId)).filter(Boolean);
+  }
+  function whoHtml(p) {
+    const f = get(p.father), twins = namesakes(p), real = realP(p.id);
+    const photo = real ? safeImgSrc(real.photoURL, defaultAvatarAdmin(real.gender)) : '';
     return `
-      <div class="rc-sp" data-pid="${Number(p.displayId)}">
-        ${chips ? `<div class="rc-sp-chips">${chips}</div>` : (openAdd.has('sp:' + Number(p.displayId)) ? '' : `<div class="rc-note" style="margin:0;">${female ? 'لا يوجد زوج مسجّل — اضغط +' : 'لا توجد زوجات مسجّلات — اضغط +'}</div>`)}
-        ${female && total >= 1 || !openAdd.has('sp:' + Number(p.displayId)) ? '' : `
-        <div class="rc-sp-add">
-          <div class="rc-toggle rc-sp-origin">
-            <button type="button" data-v="out" class="on">خارج العائلة</button>
-            <button type="button" data-v="in">من الماجد</button>
-          </div>
-          <div class="rc-sp-out">
-            <input type="text" class="rc-input rc-sp-fam" placeholder="اسم العائلة">
-            <button type="button" class="rc-btn rc-sp-addfam">➕</button>
-          </div>
-          <div class="rc-sp-in" style="display:none;">
-            <div class="rc-sp-search-wrap">
-              <input type="text" class="rc-input rc-sp-q" placeholder="ابحث بالاسم أو الرقم" autocomplete="off">
-              <div class="rc-sp-sug"></div>
-            </div>
-          </div>
-        </div>`}
+      <div class="rw-box">
+        <div class="rw-idcard">
+          ${photo ? `<img class="rw-photo" src="${photo}" alt="">` : ''}
+          <div><div class="rw-idname">${esc(chain(p, 6))}</div>${idTag(p)} ${p.status === 'death' ? `<span class="rw-note">${W(p, 'متوفى', 'متوفاة')}</span>` : ''}</div>
+        </div>
+        <div class="rw-facts">
+          <div><span>الأب</span><span>${f ? esc(chain(f, 3)) + (f.status === 'death' ? ' (متوفى)' : '') : 'رأس فرع'}</span></div>
+          <div><span>الأم</span><span>${p.mother ? esc(spLabel(p.mother, 3)) : '<span class="rw-miss-t">غير مسجّلة</span>'}</span></div>
+          <div><span>الفرع</span><span>فرع ${esc((branchHeadOf(realP(p.id) || {}) || {}).firstName || '')}</span></div>
+          <div><span>آخر تحقق</span><span>${p.verifiedAt ? esc(fmtDate(p.verifiedAt)) + (p.verifiedBy ? ' · ' + esc(p.verifiedBy) : '') : '<span class="rw-miss-t">لم يُتحقّق من بياناته بعد</span>'}</span></div>
+        </div>
+      </div>
+      ${twins.length ? `
+      <div class="rw-similar">
+        <div class="rw-similar-t">⚠ يوجد ${twins.length === 1 ? 'شخص آخر' : twins.length + ' أشخاص'} بنفس الاسم الثلاثي</div>
+        <p class="rw-note">اسأله عن اسم جده الثاني أو أمه للتأكد:</p>
+        ${twins.map(t => `<div class="rw-res"><span><b>${esc(chain(t, 6))}</b> ${idTag(t)}<small>${t.mother ? 'الأم: ' + esc(spLabel(t.mother)) : ''}</small></span><button type="button" class="btn btn-secondary btn-sm" data-rw="switch" data-id="${t.id}">هذا هو</button></div>`).join('')}
+      </div>` : ''}
+      <p class="rw-tip">اقرأ عليه اسمه كاملاً واسم أمه قبل أي تعديل — هذا يمنع تحديث بيانات شخص آخر بالخطأ.</p>
+      <div class="rw-tools">
+        <button type="button" class="btn btn-secondary btn-sm" data-rw="checkin" id="rc-checkin"></button>
+        <button type="button" class="btn btn-secondary btn-sm" data-rw="photo">📷 الصورة وتصحيح الاسم</button>
       </div>`;
   }
 
-  function wireSpouseEditor(root) {
-    const p = byId(root.dataset.pid); if (!p) return;
-    const after = () => rerender();
-    root.querySelectorAll('[data-del-link]').forEach(b => b.addEventListener('click', () => { editSpouses(p).links.splice(Number(b.dataset.delLink), 1); after(); }));
-    root.querySelectorAll('[data-del-fam]').forEach(b => b.addEventListener('click', () => { editSpouses(p).fams.splice(Number(b.dataset.delFam), 1); after(); }));
-    root.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => select(b.dataset.goto)));
-    const origin = root.querySelector('.rc-sp-origin');
-    if (!origin) return;
-    origin.addEventListener('click', e => {
-      const b = e.target.closest('button'); if (!b) return;
-      origin.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-      root.querySelector('.rc-sp-out').style.display = b.dataset.v === 'out' ? '' : 'none';
-      root.querySelector('.rc-sp-in').style.display = b.dataset.v === 'in' ? '' : 'none';
-      (b.dataset.v === 'in' ? root.querySelector('.rc-sp-q') : root.querySelector('.rc-sp-fam')).focus();
-    });
-    const famInput = root.querySelector('.rc-sp-fam');
-    const addFam = () => {
-      const v = famInput.value.trim(); if (!v) { famInput.focus(); return; }
-      const st = editSpouses(p);
-      if (!st.fams.some(f => normalizeArabic(f) === normalizeArabic(v))) st.fams.push(v);
-      famInput.value = '';
-      after();
-    };
-    root.querySelector('.rc-sp-addfam').addEventListener('click', addFam);
-    famInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addFam(); } });
-    const q = root.querySelector('.rc-sp-q'), sug = root.querySelector('.rc-sp-sug');
-    q.addEventListener('input', () => {
-      if (!q.value.trim()) { sug.style.display = 'none'; return; }
-      const cur = spouseState(p);
-      const list = search(q.value, { gender: isFemale(p) ? 'male' : 'female', exclude: p.displayId, limit: 12 })
-        .filter(x => !cur.links.some(l => Number(l.id) === Number(x.displayId)));
-      sug.innerHTML = list.length ? list.map(x => `<button type="button" class="rc-item" data-id="${Number(x.displayId)}">
-          <span class="rc-item-name"><b>${esc(x.firstName)}</b> ${esc(ancestorsOfAdmin(x, 2).map(a => a.firstName).join(' '))}</span>
-          <span class="rc-item-id">${Number(x.displayId)}</span></button>`).join('')
-        : '<div class="rc-noresult">لا توجد نتائج</div>';
-      sug.style.display = 'block';
-      sug.querySelectorAll('.rc-item').forEach(b => b.addEventListener('click', () => {
-        const w = byId(b.dataset.id); if (!w) return;
-        editSpouses(p).links.push({ id: Number(w.displayId), name: w.firstName || '' }); after();
-      }));
-    });
+  function phoneInput(d, label) {
+    const hint = (!ownerView() && d.last4 && !d.phone) ? `•••• ${d.last4} — اكتب رقماً جديداً لتغييره` : '05xxxxxxxx';
+    return `<input class="rw-inp" type="tel" dir="ltr" inputmode="tel" placeholder="${esc(hint)}" value="${esc(d.phone)}" data-phone="${d.id}" aria-label="${esc(label || 'الجوال')}">`;
   }
-
-  // ------------------------------------------------------------------
-  // أجزاء الواجهة
-  // ------------------------------------------------------------------
-  function missingHints(p) {
-    const out = [];
-    if (!hasPhoneAdmin(p)) out.push('📞 بدون رقم جوال');
-    if (isMarriedAdmin(p) && !personFamiliesAdmin(p).length && !(p.spouseLinks || []).length) {
-      out.push(isFemale(p) ? '💍 الزوج غير مسجّل' : '💍 الزوجة غير مسجّلة');
-    }
-    if (fatherOf(p) && p.motherId == null && !p.motherName) out.push('👩 الأم غير محددة');
-    if (isMarriedAdmin(p) && !isFemale(p) && !childrenOf(p).length) out.push('👶 لا يوجد أبناء مسجّلون');
-    return out;
+  function segHtml(d, f, opts, cur) {
+    return `<div class="rw-seg" data-seg="${f}" data-id="${d.id}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(cur) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   }
-
-  function kidChips(list) {
-    return list.map(k => `<button type="button" class="rc-chip" data-goto="${Number(k.displayId)}">${k.gender === 'female' ? '👧' : '👦'} ${esc(k.firstName)} <i>${Number(k.displayId)}</i>${k.status === 'death' ? ' <small>(متوفى)</small>' : ''}</button>`).join('');
-  }
-
-  const toggleHtml = (p, f, opts) => `<div class="rc-toggle" data-p="${Number(p.displayId)}" data-f="${f}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(val(p, f)) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-  // الحساب المُضاف لا يرى الأرقام الكاملة: إن كان للشخص رقم مسجَّل نُظهر آخر 4 أرقام كتلميح،
-  // والحقل الفارغ يعني «بدون تغيير» (لا يُمسح الرقم المحفوظ).
-  const ownerView = () => !window.AdminRole || window.AdminRole.isOwner();
-  const phoneHint = (p, ph) => (!ownerView() && p.phoneLast4 && !val(p, 'phone'))
-    ? `•••• ${esc(p.phoneLast4)} — اكتب للتغيير`
-    : (ph || '05xxxxxxxx');
-  const phoneInput = (p, ph) => `<input type="tel" class="rc-input" dir="ltr" data-p="${Number(p.displayId)}" data-f="phone" placeholder="${phoneHint(p, ph)}" value="${esc(val(p, 'phone'))}">`;
-  // مربع اختيار: الكلمة فوق والمربع تحتها (غير محدد = حي / غير متزوج)
-  const checkHtml = (p, f, word, on) => `<label class="rc-chk"><span>${word}</span><input type="checkbox" data-p="${Number(p.displayId)}" data-cf="${f}" ${on ? 'checked' : ''}></label>`;
-  const deadCheck = p => checkHtml(p, 'status', isFemale(p) ? 'متوفاة' : 'متوفى', val(p, 'status') === 'death');
-  // زر «+» يفتح/يغلق خانة الإضافة
-  const plusBtn = key => `<button type="button" class="rc-plus${openAdd.has(key) ? ' on' : ''}" data-toggle-add="${key}" title="${openAdd.has(key) ? 'إغلاق' : 'إضافة'}">${openAdd.has(key) ? '−' : '+'}</button>`;
-  // عنوان الزوج/الزوجات مع «+» ثم المحرّر
-  function spouseField(p, label) {
-    const st = spouseState(p);
-    const full = isFemale(p) && st.links.length + st.fams.length >= 1;
-    return `<div class="rc-lblrow"><span class="rc-label">${label}</span>${full ? '' : plusBtn('sp:' + Number(p.displayId))}</div>${spouseEditorHtml(p)}`;
-  }
-  const marriedCheck = p => checkHtml(p, 'married', isFemale(p) ? 'متزوجة' : 'متزوج', val(p, 'married'));
-
-  // الأبناء (المسجّلون + الجدد في القائمة) وسطر الإضافة — للأب p
-  // الأبناء الجدد في القائمة + خانة الإضافة (تظهر بزر «+»). rich: حقول إضافية (متوفى، الجوال، متزوج)
-  function kidsBlock(p, relWords) {
-    const pid = Number(p.displayId);
-    const q = queue[pid] || [];
-    const existing = relWords.existing || [];
-    const info = k => [k.dead ? 'متوفى' : '', k.phone || '', k.married ? 'متزوج' : '', k.mother ? motherLabel(p, k.mother) : ''].filter(Boolean).join(' · ');
-    const chips = kidChips(existing) + q.map((k, i) => `<span class="rc-chip rc-chip-new">${k.gender === 'female' ? '👧' : '👦'} ${esc(k.name)} <small>جديد${info(k) ? ' · ' + esc(info(k)) : ''}</small><button type="button" class="rc-x" data-unq="${pid}:${i}" aria-label="حذف">✕</button></span>`).join('');
-    const opts = motherOptionsFor(p);
-    const open = openAdd.has('kids:' + pid);
+  function personFields(d, big) {
     return `
-      ${chips ? `<div class="rc-kids">${chips}</div>` : ''}
-      ${!open ? '' : relWords.rich ? `
-      <div class="rc-addform">
-        <div class="rc-prow rc-prow-add">
-          <input type="text" class="rc-input" data-addname="${pid}" placeholder="${relWords.ph}">
-          <div class="rc-toggle" data-addg="${pid}">
-            <button type="button" data-v="male" class="on">${relWords.m}</button>
-            <button type="button" data-v="female">${relWords.f}</button>
-          </div>
-          <label class="rc-chk"><span>متوفى</span><input type="checkbox" data-adddead="${pid}"></label>
-          <input type="tel" class="rc-input" dir="ltr" data-addphone="${pid}" placeholder="الجوال">
-          <label class="rc-chk"><span>متزوج</span><input type="checkbox" data-addmarried="${pid}"></label>
+      <div class="rw-fields">
+        <label class="rw-field"><span class="rw-lbl">رقم الجوال${d.status === 'death' ? ' (لا يلزم)' : ''}</span>${phoneInput(d)}</label>
+        <div class="rw-grid2">
+          <div class="rw-field"><span class="rw-lbl">الحالة</span>${segHtml(d, 'status', [['alive', W(d, 'حي', 'حية')], ['death', W(d, 'متوفى', 'متوفاة')]], d.status)}</div>
+          <div class="rw-field"><span class="rw-lbl">الحالة الاجتماعية</span>${segHtml(d, 'married', [['0', W(d, 'غير متزوج', 'غير متزوجة')], ['1', W(d, 'متزوج', 'متزوجة')]], d.married ? '1' : '0')}</div>
         </div>
-        <div class="rc-addform-bottom">
-          ${opts.length ? motherSelect(`data-addm="${pid}"`, p, relWords.defMother || (opts.length === 1 ? opts[0].value : ''), 'الأم') : ''}
-          <button type="button" class="rc-btn rc-btn-primary" data-add="${pid}">➕ إضافة</button>
-        </div>
-      </div>` : `
-      <div class="rc-addkid">
-        <input type="text" class="rc-input" data-addname="${pid}" placeholder="${relWords.ph}">
-        <div class="rc-toggle" data-addg="${pid}">
-          <button type="button" data-v="male" class="on">${relWords.m}</button>
-          <button type="button" data-v="female">${relWords.f}</button>
-        </div>
-        <button type="button" class="rc-btn rc-btn-primary" data-add="${pid}">➕ إضافة</button>
-        ${opts.length > 1 ? motherSelect(`data-addm="${pid}"`, p, relWords.defMother || '', 'اختر الأم') : ''}
-      </div>`}`;
-  }
-
-
-  // سطر واحد لكل شخص: الاسم | متوفى | الجوال | متزوج | الأم — وتحته حقول الزواج إن كان متزوجاً
-  function siblingCard(sb, father) {
-    const id = Number(sb.displayId);
-    const female = isFemale(sb);
-    const married = val(sb, 'married');
-    if (toDelete.has(String(id))) return `
-      <div class="rc-sib-card rc-del">
-        <div class="rc-del-row"><span>🗑️ <b>${esc(sb.firstName)}</b> <i>${id}</i> — سيُحذف من الشجرة عند الحفظ</span>
-          <button type="button" class="rc-btn" data-undel="${id}">↩️ تراجع</button></div>
       </div>`;
+  }
+  function liteFields(d) {
+    return `<div class="rw-grid2">${phoneInput(d, 'جوال ' + d.name)}${segHtml(d, 'status', [['alive', W(d, 'حي', 'حية')], ['death', W(d, 'متوفى', 'متوفاة')]], d.status)}</div>`;
+  }
+
+  function parentsHtml(p) {
+    const f = get(p.father);
+    const m = p.mother && p.mother.in != null ? get(p.mother.in) : null;
+    const inList = p.mother && f.wives.some(w => sameSp(w, p.mother));
     return `
-      <div class="rc-sib-card">
-        <div class="rc-prow">
-          <div class="rc-prow-name"><button type="button" class="rc-delbtn" data-del="${id}" title="حذف (أُضيف بالخطأ)">✕</button>${kidChips([sb])}</div>
-          ${deadCheck(sb)}
-          ${phoneInput(sb, 'الجوال')}
-          ${marriedCheck(sb)}
-          ${motherSelect(`data-p="${id}" data-f="mother"`, father, val(sb, 'mother'), 'الأم')}
-        </div>
-        ${married ? `
-        <div class="rc-prow-more">
-          ${spouseField(sb, female ? 'الزوج' : 'الزوجة / الزوجات')}
-          ${!female ? `<div class="rc-lblrow"><span class="rc-label">أبناء ${esc(sb.firstName)} <small>(${childrenOf(sb).length + (queue[id] || []).length})</small></span>${plusBtn('kids:' + id)}</div>
-            ${kidsBlock(sb, { existing: childrenOf(sb), ph: 'اسم الابن أو البنت', m: 'ابن', f: 'ابنة', rich: true })}` : ''}
+      <div class="rw-box">
+        <div class="rw-box-h"><span class="rw-box-t">👤 الأب: ${esc(chain(f, 3))}</span>${idTag(f)}</div>
+        ${liteFields(f)}
+      </div>
+      <div class="rw-box">
+        <div class="rw-box-h"><span class="rw-box-t">👩 الأم</span>${p.mother ? '' : '<span class="rw-miss">ناقص</span>'}</div>
+        ${f.wives.length ? `<div class="rw-lbl">زوجات أبيه — اضغط للاختيار</div>
+          <div class="rw-chips">${f.wives.map((w, i) => `<button type="button" class="rw-chip ${p.mother && sameSp(p.mother, w) ? 'on' : ''}" data-rw="mother-wife" data-id="${p.id}" data-i="${i}">${esc(spLabel(w))}</button>`).join('')}</div>` : ''}
+        ${p.mother && !inList ? `<div class="rw-chips"><span class="rw-chip on">${esc(spLabel(p.mother))}</span></div>` : ''}
+        <button type="button" class="rw-chip add" data-rw="sheet" data-kind="mother" data-id="${p.id}">${f.wives.length ? '+ أم أخرى (من الماجد أو من عائلة أخرى)' : '+ تحديد الأم'}</button>
+        ${m ? `<div class="rw-sub"><span class="rw-lbl">بيانات أمه ${idTag(m)}</span>${liteFields(m)}</div>` : ''}
+        <p class="rw-note">الأم التي تختارها تُسجَّل زوجةً لأبيه تلقائياً إن لم تكن مسجّلة.</p>
+      </div>`;
+  }
+
+  function spouseBox(p, big) {
+    const list = p.wives;
+    const chips = `
+      <div class="rw-chips">
+        ${list.map((w, i) => `<span class="rw-chip on">${esc(spLabel(w))}<button type="button" class="rw-x" data-rw="rm-sp" data-id="${p.id}" data-i="${i}" aria-label="إزالة">✕</button></span>`).join('')}
+        ${her(p) && list.length ? '' : `<button type="button" class="rw-chip add" data-rw="sheet" data-kind="spouse" data-id="${p.id}">+ ${her(p) ? 'إضافة الزوج' : (list.length ? 'زوجة أخرى' : 'إضافة زوجة')}</button>`}
+      </div>`;
+    if (!big) return `<div class="rw-sub"><span class="rw-lbl">💍 ${W(p, 'زوجاته', 'زوجها')}</span>${chips}</div>`;
+    return `
+      <div class="rw-box">
+        <div class="rw-box-h"><span class="rw-box-t">💍 ${W(p, 'الزوجات', 'الزوج')}</span>${p.married && !list.length ? '<span class="rw-miss">ناقص</span>' : ''}</div>
+        ${chips}
+        <p class="rw-note">${her(p) ? 'من الماجد: يُربط بها تلقائياً. من خارجها: اسم عائلته.' : 'من الماجد: ابحث عنها أو أضفها في مكانها. من خارجها: اسم عائلتها.'}</p>
+      </div>
+      ${list.filter(w => w.in != null).map(w => { const x = get(w.in); return x ? `<div class="rw-box"><div class="rw-box-h"><span class="rw-box-t">${esc(chain(x, 3))}</span>${idTag(x)}</div>${liteFields(x)}</div>` : ''; }).join('')}`;
+  }
+
+  function addBar(parent, sibs, small) {
+    return `
+      <div class="rw-addbar">
+        <input class="rw-inp" id="rw-add-${parent.id}" placeholder="${small ? 'اسم ابنه أو ابنته' : 'الاسم الأول'}" autocomplete="off" aria-label="الاسم" ${small ? '' : 'data-autofocus'}>
+        <button type="button" class="btn rw-btn-m" data-rw="add-kid" data-pid="${parent.id}" data-g="m">+ ${sibs ? 'أخ' : 'ابن'}</button>
+        <button type="button" class="btn rw-btn-f" data-rw="add-kid" data-pid="${parent.id}" data-g="f">+ ${sibs ? 'أخت' : 'ابنة'}</button>
+      </div>`;
+  }
+  function motherPick(parent, labelPrefix) {
+    const wives = parent.wives;
+    if (!wives.length) return '';
+    const mi = kidMother[parent.id] != null ? kidMother[parent.id] : (wives.length === 1 ? 0 : null);
+    return `<div class="rw-chips">${wives.map((w, i) => `<button type="button" class="rw-chip ${mi === i ? 'on' : ''}" data-rw="kid-mother" data-pid="${parent.id}" data-i="${i}">${labelPrefix || ''}${esc(spLabel(w))}</button>`).join('')}</div>`;
+  }
+  function childrenHtml(parent, me, sibs) {
+    const list = kidsOf(parent.id).filter(c => !sibs || c.id !== me.id);
+    return `
+      ${sibs ? '<p class="rw-tip">اختياري: إن كان إخوانه حاضرين فسيحدّثون بياناتهم بأنفسهم. يمكنك «تخطي».</p>' : ''}
+      <div class="rw-box">
+        <div class="rw-box-h"><span class="rw-box-t">${sibs ? '+ إضافة أخ أو أخت' : '+ إضافة ابن أو ابنة'}</span></div>
+        ${parent.wives.length
+          ? `<span class="rw-lbl">الأم ${parent.wives.length > 1 ? '— اخترها قبل الإضافة' : ''}</span>${motherPick(parent)}`
+          : `<p class="rw-note rw-miss-t">لم تُسجَّل ${sibs ? 'زوجات للأب — حدّدهن في صفحة الوالدين' : 'زوجة — أضفها في الصفحة السابقة'} لتحديد الأم.</p>`}
+        ${addBar(parent, sibs, false)}
+        <p class="rw-note">اكتب الاسم ثم اضغط الزر المناسب — الزر يحدّد ${sibs ? 'أخ أو أخت' : 'ابن أو ابنة'}.</p>
+      </div>
+      <div class="rw-lbl">${sibs ? 'الإخوة والأخوات' : 'الأبناء والبنات'} (${list.length}) — اضغط على أي اسم لإكمال بياناته</div>
+      <div class="rw-people">${list.length ? list.map(c => personCard(c, parent)).join('') : '<div class="rw-empty">لا يوجد مسجّلون بعد.</div>'}</div>`;
+  }
+  function cardMissing(c, parent) {
+    const m = [];
+    if (c.status !== 'death' && !hasPhone(c)) m.push('الجوال');
+    if (!c.mother && parent && parent.wives.length) m.push('الأم');
+    if (c.married && !c.wives.length) m.push(W(c, 'الزوجة', 'الزوج'));
+    return m;
+  }
+  function personCard(c, parent) {
+    const open = openCards.has(String(c.id));
+    const miss = cardMissing(c, parent);
+    const grand = !her(c) ? kidsOf(c.id) : [];
+    const sum = [
+      c.mother ? 'الأم: ' + spLabel(c.mother, 2) : '',
+      phoneShown(c) ? '📞 ' + phoneShown(c) : '',
+      c.status === 'death' ? W(c, 'متوفى', 'متوفاة') : '',
+      c.married ? (c.wives.length ? W(c, 'زوجاته: ', 'زوجها: ') + c.wives.map(w => spLabel(w, 2)).join('، ') : W(c, 'متزوج', 'متزوجة')) : '',
+      grand.length ? 'أبناؤه: ' + grand.map(g => g.name).join('، ') : ''
+    ].filter(Boolean).join(' · ');
+    return `
+      <div class="rw-card ${open ? 'open' : ''} ${isNew(c.id) ? 'isnew' : ''}">
+        <button type="button" class="rw-card-h" data-rw="toggle" data-id="${c.id}" aria-expanded="${open}">
+          <span><span class="rw-card-n">${her(c) ? '👧' : '👦'} ${esc(c.name)}</span> ${idTag(c)}<span class="rw-card-s">${esc(sum || 'اضغط لإكمال البيانات')}</span></span>
+          <span class="rw-card-m">${miss.length ? `<span class="rw-miss">ينقص ${miss.length}</span>` : ''}<span class="rw-chev" aria-hidden="true">▾</span></span>
+        </button>
+        ${open ? `
+        <div class="rw-card-b">
+          ${parent && parent.wives.length ? `<div class="rw-field"><span class="rw-lbl">الأم</span><div class="rw-chips">${parent.wives.map((w, i) => `<button type="button" class="rw-chip ${c.mother && sameSp(c.mother, w) ? 'on' : ''}" data-rw="card-mother" data-id="${c.id}" data-i="${i}">${esc(spLabel(w))}</button>`).join('')}</div></div>` : ''}
+          ${personFields(c, false)}
+          ${c.married ? spouseBox(c, false) : ''}
+          ${c.married && !her(c) ? `
+          <div class="rw-sub">
+            <span class="rw-lbl">👶 أبناء ${esc(c.name)} وبناته (${grand.length})</span>
+            ${grand.length ? `<div class="rw-chips">${grand.map(g => `<span class="rw-chip">${her(g) ? '👧' : '👦'} ${esc(g.name)} ${isNew(g.id) ? '<span class="rw-id new">جديد</span>' : ''}${isNew(g.id) ? `<button type="button" class="rw-x" data-rw="rm-new" data-id="${g.id}" aria-label="حذف">✕</button>` : ''}</span>`).join('')}</div>` : ''}
+            ${c.wives.length > 1 ? motherPick(c, 'أمهم: ') : ''}
+            ${addBar(c, false, true)}
+            <p class="rw-note">لتفاصيل أحفاده (جوال، زواج) افتح ${esc(c.name)} نفسه في الاستقبال.</p>
+          </div>` : ''}
+          ${isNew(c.id) ? `<button type="button" class="rw-remove" data-rw="rm-new" data-id="${c.id}">✕ حذف — أُضيف بالخطأ</button>` : ''}
         </div>` : ''}
       </div>`;
   }
 
-
   // ------------------------------------------------------------------
-  // لوحة الشخص
+  // التغييرات (للمراجعة وللحفظ)
   // ------------------------------------------------------------------
-  function renderPanel() {
-    const panel = $('rc-panel');
-    const p = currentId ? byId(currentId) : null;
-    if (!p) return;
-    const female = isFemale(p);
-    const married = val(p, 'married');
-    const father = fatherOf(p);
-    const siblings = father ? childrenOf(father).filter(s => String(s.displayId) !== String(p.displayId)) : [];
-    const hints = missingHints(p);
-
-    panel.innerHTML = `
-      <div class="rc-person">
-        <img class="rc-photo" src="${safeImgSrc(p.photoURL, defaultAvatarAdmin(p.gender))}" alt="">
-        <div class="rc-person-info">
-          <div class="rc-name">${esc(fullName(p))}</div>
-          <div class="rc-meta">
-            <span class="rc-id">${Number(p.displayId)}</span>
-            <span>${female ? 'أنثى' : 'ذكر'}</span>
-            <span>${p.status === 'death' ? (female ? 'متوفاة' : 'متوفى') : 'على قيد الحياة'}</span>
-            <span>${isMarriedAdmin(p) ? (female ? 'متزوجة' : 'متزوج') : (female ? 'غير متزوجة' : 'غير متزوج')}</span>
-          </div>
-          ${hints.length
-            ? `<div class="rc-hints">${hints.map(h => `<span class="rc-hint">${h}</span>`).join('')}</div>`
-            : '<div class="rc-hints"><span class="rc-hint ok">✔ البيانات الأساسية مكتملة</span></div>'}
-        </div>
-      </div>
-
-      <div class="rc-grid" id="rc-grid">
-        <div class="rc-col">
-        <section class="rc-box">
-          <h3>📝 إكمال البيانات</h3>
-          <div class="rc-prow rc-prow-self">
-            <div><label class="rc-label">رقم الجوال</label>${phoneInput(p)}</div>
-            ${marriedCheck(p)}
-          </div>
-          ${married ? spouseField(p, female ? 'الزوج' : 'الزوجة / الزوجات') : ''}
-        </section>
-      ${!female && married ? `
-      <section class="rc-box rc-sibs">
-        <h3>👨‍👩‍👧 الأبناء والبنات <small>(${childrenOf(p).length + (queue[p.displayId] || []).length})</small>${plusBtn('kids:' + Number(p.displayId))}</h3>
-        ${childrenOf(p).length ? `<div class="rc-sib-list">${childrenOf(p).map(k => siblingCard(k, p)).join('')}</div>` : ((queue[p.displayId] || []).length ? '' : '<div class="rc-note">لا يوجد أبناء مسجّلون — اضغط + للإضافة.</div>')}
-        ${kidsBlock(p, { existing: [], ph: 'اسم الابن أو البنت', m: 'ابن', f: 'ابنة', rich: true })}
-      </section>` : ''}
-        </div>
-
-        <div class="rc-col">
-
-          <section class="rc-box">
-            ${father ? `
-            <h3>👤 الأب</h3>
-            <div class="rc-prow rc-prow-father">
-              <div class="rc-prow-name"><button type="button" class="rc-chip" data-goto="${Number(father.displayId)}">${esc(shortName(father))} <i>${Number(father.displayId)}</i></button></div>
-              ${deadCheck(father)}
-              ${phoneInput(father, 'جوال الأب')}
-              ${marriedCheck(father)}
-            </div>
-            ${val(father, 'married') ? spouseField(father, 'زوجات الأب') : ''}
-            <label class="rc-label">أم ${esc(p.firstName)}</label>
-            ${motherSelect(`data-p="${Number(p.displayId)}" data-f="mother"`, father, val(p, 'mother'), '— غير محددة —')}
-            ` : '<h3>👤 الأب</h3><div class="rc-note">رأس فرع — لا يوجد أب مسجّل له في الشجرة.</div>'}
-          </section>
-
-      ${father ? `
-      <section class="rc-box rc-sibs">
-        <h3>👪 الإخوان والأخوات <small>(${siblings.length + (queue[father.displayId] || []).length})</small>${plusBtn('kids:' + Number(father.displayId))}</h3>
-        ${siblings.length ? `<div class="rc-sib-list">${siblings.map(sb => siblingCard(sb, father)).join('')}</div>` : ((queue[father.displayId] || []).length ? '' : '<div class="rc-note">لا يوجد إخوة مسجّلون — اضغط + للإضافة.</div>')}
-        ${kidsBlock(father, { existing: [], ph: 'اسم الأخ أو الأخت', m: 'أخ', f: 'أخت', defMother: val(p, 'mother'), rich: true })}
-      </section>` : ''}
-        </div>
-      </div>
-
-      <div class="rc-savebar">
-        <span class="rc-pending" id="rc-pending"></span>
-        <button type="button" class="rc-btn rc-btn-primary" id="rc-save-all">💾 حفظ كل التعديلات</button>
-      </div>
-
-      <div class="rc-actions">
-        <button type="button" class="rc-btn" id="rc-checkin"></button>
-        <button type="button" class="rc-btn" id="rc-print">🖨️ طباعة بطاقته</button>
-        <button type="button" class="rc-btn" id="rc-full-edit">📷 الصورة وتصحيح الاسم</button>
-      </div>
-    `;
-    wirePanel(p);
-  }
-
-  function wirePanel(p) {
-    const panel = $('rc-panel');
-    // الحقول المرتبطة بالأشخاص
-    panel.querySelectorAll('.rc-sp-fam, [data-addname]').forEach(i => i.addEventListener('input', updateBar));
-    panel.querySelectorAll('input[data-f="phone"]').forEach(i => i.addEventListener('input', () => { setVal(byId(i.dataset.p), 'phone', i.value.trim()); updateBar(); }));
-    panel.querySelectorAll('select[data-f="mother"]').forEach(s => s.addEventListener('change', () => { setVal(byId(s.dataset.p), 'mother', s.value); updateBar(); }));
-    panel.querySelectorAll('input[data-cf]').forEach(c => c.addEventListener('change', () => {
-      const per = byId(c.dataset.p);
-      if (c.dataset.cf === 'status') setVal(per, 'status', c.checked ? 'death' : 'alive');
-      else setVal(per, 'married', c.checked);
-      if (c.dataset.cf === 'married') rerender(); else updateBar();
-    }));
-    panel.querySelectorAll('.rc-toggle[data-f]').forEach(t => t.addEventListener('click', e => {
-      const b = e.target.closest('button'); if (!b) return;
-      const per = byId(t.dataset.p);
-      const v = t.dataset.f === 'married' ? b.dataset.v === 'true' : b.dataset.v;
-      setVal(per, t.dataset.f, v);
-      rerender();
-    }));
-    // أزرار الاختيار المحلية (ابن/ابنة)
-    panel.querySelectorAll('.rc-toggle[data-addg]').forEach(t => t.addEventListener('click', e => {
-      const b = e.target.closest('button'); if (!b) return;
-      t.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-    }));
-    // إضافة ابن/أخ إلى القائمة (يُحفظ مع «حفظ كل التعديلات»)
-    panel.querySelectorAll('[data-add]').forEach(btn => {
-      const pid = btn.dataset.add;
-      const nameEl = panel.querySelector(`[data-addname="${pid}"]`);
-      const add = () => {
-        const parent = byId(pid); const name = nameEl.value.trim();
-        if (!parent) return;
-        if (!name) { nameEl.focus(); return; }
-        const list = queue[pid] = queue[pid] || [];
-        if (list.some(k => normalizeArabic(k.name) === normalizeArabic(name))) { alert('هذا الاسم مضاف في القائمة.'); return; }
-        // الشخص الموجود لا يُضاف من جديد (يبقى رقمه كما هو) — تُعدَّل بياناته من سطره
-        const dup = findDuplicateAdmin(String(pid), name);
-        if (dup) {
-          alert(`«${dup.firstName}» موجود مسبقاً في الشجرة برقمه (${dup.displayId}).\nلا تُضفه من جديد — عدّل بياناته (متوفى، الجوال، متزوج، الأم) من سطره في القائمة، ورقمه يبقى كما هو.`);
-          nameEl.value = ''; updateBar();
-          return;
-        }
-        const g = panel.querySelector(`[data-addg="${pid}"] .on`);
-        const ms = panel.querySelector(`[data-addm="${pid}"]`);
-        const opts = motherOptionsFor(parent);
-        const mother = ms ? ms.value : (opts.length === 1 ? opts[0].value : '');
-        const chk = a => { const e = panel.querySelector(`[${a}="${pid}"]`); return !!(e && e.checked); };
-        const phEl = panel.querySelector(`[data-addphone="${pid}"]`);
-        list.push({ name, gender: g && g.dataset.v === 'female' ? 'female' : 'male', mother,
-          dead: chk('data-adddead'), married: chk('data-addmarried'), phone: phEl ? phEl.value.trim() : '' });
-        nameEl.value = '';
-        if (phEl) phEl.value = '';
-        ['data-adddead', 'data-addmarried'].forEach(a => { const e = panel.querySelector(`[${a}="${pid}"]`); if (e) e.checked = false; });
-        rerender(`[data-addname="${pid}"]`);
-      };
-      btn.addEventListener('click', add);
-      nameEl.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-    });
-    panel.querySelectorAll('[data-toggle-add]').forEach(b => b.addEventListener('click', () => {
-      const k = b.dataset.toggleAdd;
-      if (openAdd.has(k)) openAdd.delete(k); else openAdd.add(k);
-      const [type, id] = k.split(':');
-      rerender(openAdd.has(k) ? (type === 'sp' ? `.rc-sp[data-pid="${id}"] .rc-sp-fam` : `[data-addname="${id}"]`) : null);
-    }));
-    panel.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
-      const per = byId(b.dataset.del); if (!per) return;
-      if (childrenOf(per).length) { alert(`لا يمكن حذف ${per.firstName} لأن له أبناء مسجّلين في الشجرة.\nاحذف أبناءه أولاً، أو صحّح اسمه من «الصورة وتصحيح الاسم».`); return; }
-      toDelete.add(String(per.displayId)); rerender();
-    }));
-    panel.querySelectorAll('[data-undel]').forEach(b => b.addEventListener('click', () => { toDelete.delete(String(b.dataset.undel)); rerender(); }));
-    panel.querySelectorAll('[data-unq]').forEach(b => b.addEventListener('click', () => {
-      const [pid, i] = b.dataset.unq.split(':'); (queue[pid] || []).splice(Number(i), 1); rerender();
-    }));
-    panel.querySelectorAll('.rc-sp').forEach(wireSpouseEditor);
-    panel.querySelectorAll('.rc-kids [data-goto], .rc-sib-top [data-goto], .rc-box h3 [data-goto]').forEach(b => b.addEventListener('click', () => select(b.dataset.goto)));
-    $('rc-save-all').addEventListener('click', saveAll);
-    $('rc-checkin').addEventListener('click', toggleCheckin);
-    $('rc-print').addEventListener('click', () => printCard(p));
-    $('rc-full-edit').addEventListener('click', () => openAdminEditModal(p));
-    updateCheckinButton();
-    updateBar();
-  }
-
-  // إعادة الرسم مع الحفاظ على مكان الشاشة والنصوص المكتوبة في خانات الإضافة
-  function rerender(focusSel) {
-    if (saving || !currentId) return;
-    // نحفظ كل ما كُتب في خانات الإضافة (ولم يُضف بعد) ونعيده بعد إعادة الرسم
-    const keep = [];
-    ['data-addname', 'data-addphone', 'data-adddead', 'data-addmarried', 'data-addm'].forEach(a => {
-      document.querySelectorAll(`#rc-panel [${a}]`).forEach(i => keep.push({ sel: `[${a}="${i.getAttribute(a)}"]`, v: i.type === 'checkbox' ? i.checked : i.value, chk: i.type === 'checkbox' }));
-    });
-    document.querySelectorAll('#rc-panel [data-addg] .on').forEach(b => keep.push({ sel: `[data-addg="${b.parentElement.dataset.addg}"]`, g: b.dataset.v }));
-    document.querySelectorAll('#rc-panel .rc-sp').forEach(sp => {
-      const f = sp.querySelector('.rc-sp-fam'), q = sp.querySelector('.rc-sp-q');
-      if (f && f.value) keep.push({ sel: `.rc-sp[data-pid="${sp.dataset.pid}"] .rc-sp-fam`, v: f.value });
-      if (q && q.value) keep.push({ sel: `.rc-sp[data-pid="${sp.dataset.pid}"] .rc-sp-q`, v: q.value, origin: 'in', pid: sp.dataset.pid });
-    });
-    const scroll = window.scrollY;
-    renderPanel();
-    keep.forEach(k => {
-      const el = document.querySelector('#rc-panel ' + k.sel); if (!el) return;
-      if (k.g) { el.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === k.g)); return; }
-      if (k.origin) { const ob = document.querySelector(`#rc-panel .rc-sp[data-pid="${k.pid}"] .rc-sp-origin [data-v="in"]`); if (ob) ob.click(); }
-      if (k.chk) el.checked = k.v; else if (k.v !== '' && (el.tagName !== 'SELECT' || Array.from(el.options).some(o => o.value === k.v))) el.value = k.v;
-    });
-    window.scrollTo(0, scroll);
-    if (focusSel) { const el = document.querySelector('#rc-panel ' + focusSel); if (el) el.focus({ preventScroll: true }); }
-  }
-
-  // ------------------------------------------------------------------
-  // التغييرات والحفظ
-  // ------------------------------------------------------------------
-  function describeSpouses(links, fams) {
-    return [...links.map(l => `${l.name || ''} (#${l.id})`), ...fams.map(f => 'من ' + f)].join('، ');
-  }
-
-  // الأشخاص المعروضون في الصفحة: الشخص، أبوه، إخوته
-  function peopleInView() {
-    const p = byId(currentId); if (!p) return [];
-    const f = fatherOf(p);
-    const sibs = f ? childrenOf(f).filter(s => String(s.displayId) !== String(p.displayId)) : [];
-    const kids = !isFemale(p) ? childrenOf(p) : [];
-    return [p, f, ...sibs, ...kids].filter(Boolean);
-  }
-
-  // تغييرات شخص واحد: { upd, texts, phone(إن تغيّر), spouses: {old,new} }
-  function changesOf(per) {
-    const out = { upd: {}, texts: [], phone: null, spouses: null };
-    const female = isFemale(per);
-    const phone = val(per, 'phone');
-    if (phone !== base(per, 'phone')) {
-      out.phone = phone; out.upd.phoneLast4 = phoneLast4Of(phone); out.upd.phone = firebase.firestore.FieldValue.delete();
-      out.texts.push('الجوال' + (phone ? '' : ' (حذف)'));
+  // حقول Firestore المستخرجة من المسودة (مع تحويل الأرقام المؤقتة إلى الحقيقية عند الحفظ)
+  function fieldsOf(d, map) {
+    const rm = v => (map && map[v] != null ? map[v] : v);
+    const links = d.wives.filter(w => w.in != null && !isNew(rm(w.in))).map(w => ({ id: Number(rm(w.in)), name: (get(w.in) || {}).name || '' }));
+    const fams = d.wives.filter(w => w.out).map(w => w.out);
+    let motherId = null, motherName = '';
+    if (d.mother) {
+      if (d.mother.in != null) { if (!isNew(rm(d.mother.in))) { motherId = Number(rm(d.mother.in)); motherName = (get(d.mother.in) || {}).name || ''; } }
+      else if (d.mother.out) motherName = 'من عائلة ' + d.mother.out;
+      else if (d.mother.raw) motherName = d.mother.raw;
     }
-    const status = val(per, 'status');
-    if (status !== base(per, 'status')) { out.upd.status = status; out.texts.push('الحالة: ' + (status === 'death' ? (female ? 'متوفاة' : 'متوفى') : 'حي')); }
-    const sp = spouseState(per), old = savedSpouses(per);
-    let married = val(per, 'married');
-    if (sp.links.length + sp.fams.length > 0 && !('married' in (ov[String(per.displayId)] || {}))) married = true;
-    const links = married ? sp.links.slice() : [], fams = married ? sp.fams.slice() : [];
-    if (married !== base(per, 'married')) { out.upd.maritalStatus = married ? 'married' : 'single'; out.texts.push(married ? (female ? 'متزوجة' : 'متزوج') : (female ? 'غير متزوجة' : 'غير متزوج')); }
-    if (describeSpouses(links, fams) !== describeSpouses(old.links, old.fams)) {
-      Object.assign(out.upd, { spouseLinks: links, spouseFamilies: fams, maritalStatus: married ? 'married' : 'single' });
-      out.spouses = { old: old.links, links };
-      out.texts.push((female ? 'الزوج: ' : 'الزوجات: ') + (describeSpouses(links, fams) || '—'));
-    }
-    const father = fatherOf(per);
-    if (father) {
-      const m = val(per, 'mother');
-      if (m !== base(per, 'mother')) {
-        const r = resolveMother(father, m);
-        out.upd.motherId = r.motherId; out.upd.motherName = r.motherName;
-        out.texts.push('الأم: ' + (r.motherName || 'غير محددة'));
-      }
-    }
+    return { status: d.status, maritalStatus: d.married ? 'married' : 'single', spouseLinks: links, spouseFamilies: fams, motherId, motherName };
+  }
+  const phoneChanged = d => !isNew(d.id) && O[d.id] && String(d.phone || '') !== String(O[d.id].phone || '');
+
+  function changeList() {
+    const out = [];
+    const touched = Object.values(D).filter(d => !d.removed);
+    touched.filter(d => isNew(d.id)).forEach(d => {
+      const f = get(d.father);
+      const bits = [d.mother ? 'الأم: ' + spLabel(d.mother, 2) : '', d.phone ? '📞 ' + d.phone : '', d.status === 'death' ? W(d, 'متوفى', 'متوفاة') : '',
+        d.married ? W(d, 'متزوج', 'متزوجة') + (d.wives.length ? ' — ' + d.wives.map(w => spLabel(w, 2)).join('، ') : '') : ''].filter(Boolean);
+      out.push({ add: true, who: f ? chain(f, 2) : '', text: `إضافة ${W(d, 'ابن', 'ابنة')}: «${d.name}»${bits.length ? ' — ' + bits.join(' — ') : ''}` });
+    });
+    touched.filter(d => !isNew(d.id) && O[d.id]).forEach(d => {
+      const o = O[d.id], who = chain(d, 2) + ' (' + d.id + ')';
+      if (phoneChanged(d)) out.push({ who, text: '📞 الجوال: ' + (d.phone || 'حذف') });
+      if (d.status !== o.status) out.push({ who, text: d.status === 'death' ? '🕊️ ' + W(d, 'متوفى', 'متوفاة') : 'على قيد الحياة' });
+      if (d.married !== o.married) out.push({ who, text: d.married ? '💍 ' + W(d, 'متزوج', 'متزوجة') : W(d, 'غير متزوج', 'غير متزوجة') });
+      d.wives.filter(w => !o.wives.some(x => sameSp(x, w))).forEach(w => out.push({ who, text: `💍 ${W(d, 'زوجة', 'الزوج')}: ${spLabel(w, 3)}` }));
+      o.wives.filter(w => !d.wives.some(x => sameSp(x, w))).forEach(w => out.push({ who, text: `✕ إزالة ${spLabel(w, 2)}` }));
+      if (JSON.stringify(d.mother) !== JSON.stringify(o.mother)) out.push({ who, text: '👩 الأم: ' + (spLabel(d.mother, 3) || 'غير محددة') });
+    });
     return out;
   }
-
-  function pendingCount() {
-    if (!currentId) return 0;
-    let n = 0;
-    peopleInView().forEach(per => { if (!toDelete.has(String(per.displayId))) n += changesOf(per).texts.length; });
-    n += toDelete.size;
-    Object.keys(queue).forEach(k => { n += (queue[k] || []).length; });
-    // نصوص مكتوبة في خانات الإضافة ولم تُضف بعد (تُضاف تلقائياً عند الحفظ)
-    document.querySelectorAll('#rc-panel .rc-sp-fam, #rc-panel [data-addname]').forEach(i => { if (i.value.trim()) n++; });
-    return n;
+  function reviewHtml() {
+    const ch = changeList();
+    if (!ch.length) return `<div class="rw-box"><p class="rw-note">لم يتغيّر شيء. عند التأكيد يُسجَّل أنه تم التحقق من بياناته اليوم.</p></div>`;
+    const groups = {};
+    ch.forEach(c => { const k = c.add ? 'إضافات جديدة' : c.who; (groups[k] = groups[k] || []).push(c); });
+    return `<p class="rw-tip">اقرأ التعديلات على الشخص قبل الحفظ — ${ch.length} تعديل.</p>` +
+      Object.entries(groups).map(([k, arr]) => `<div class="rw-rgroup"><div class="rw-rgroup-t">${esc(k)}</div><ul>${arr.map(c => `<li class="${c.add ? 'add' : ''}"><span>${c.add ? '➕' : '•'}</span><span>${esc(c.add ? c.who + ' ← ' + c.text : c.text)}</span></li>`).join('')}</ul></div>`).join('');
+  }
+  function doneHtml() {
+    const s = view.done;
+    return `
+      <div class="rw rw-done">
+        <div class="rw-done-ic">✓</div>
+        <div class="rw-done-t">${s.count ? `حُفظ ${s.count} تعديل` : 'تم التحقق من البيانات'}</div>
+        <p class="rw-note">${esc(s.name)} — سُجّل أنه تم التحقق من بياناته اليوم.</p>
+        ${s.ids.length ? `<p class="rw-note">الأشخاص الجدد وأرقامهم: ${s.ids.map(x => `${esc(x.name)} <b>${x.id}</b>`).join('، ')}</p>` : ''}
+        ${s.errors ? `<p class="rw-note rw-miss-t">⚠ ${esc(s.errors)}</p>` : ''}
+        <div class="rw-done-actions">
+          <button type="button" class="btn btn-primary" id="rc-checkin" data-rw="checkin"></button>
+          <button type="button" class="btn btn-secondary" data-rw="print">🖨️ طباعة بطاقته</button>
+          <button type="button" class="btn btn-secondary" data-rw="next-person">الشخص التالي ←</button>
+        </div>
+      </div>`;
   }
 
-  function updateBar() {
-    const el = $('rc-pending'), btn = $('rc-save-all'); if (!el || !btn) return;
-    const n = pendingCount();
-    el.textContent = n ? `${n} تعديل غير محفوظ` : 'لا توجد تعديلات';
-    el.classList.toggle('none', !n);
-    btn.disabled = !n;
-  }
-
-  // الربط التبادلي: إضافة/إزالة هذا الشخص من سجلّ الزوجة المرتبطة من العائلة
-  async function syncReciprocal(person, oldLinks, newLinks) {
-    const oldIds = new Set(oldLinks.map(l => Number(l.id)));
-    const newIds = new Set(newLinks.map(l => Number(l.id)));
-    const added = newLinks.filter(l => !oldIds.has(Number(l.id)));
-    const removed = oldLinks.filter(l => !newIds.has(Number(l.id)));
-    for (const l of added) {
-      const w = byId(l.id); if (!w) continue;
-      const cur = Array.isArray(w.spouseLinks) ? w.spouseLinks : [];
-      if (cur.some(s => Number(s.id) === Number(person.displayId))) continue;
-      try { await db.collection('persons').doc(w.id).update({ maritalStatus: 'married', spouseLinks: cur.concat([{ id: Number(person.displayId), name: person.firstName || '' }]) }); }
-      catch (e) { console.error('تعذّر الربط التبادلي', e); }
-    }
-    for (const l of removed) {
-      const w = byId(l.id); if (!w) continue;
-      const rest = (Array.isArray(w.spouseLinks) ? w.spouseLinks : []).filter(s => Number(s.id) !== Number(person.displayId));
-      try { await db.collection('persons').doc(w.id).update({ spouseLinks: rest }); } catch (e) { console.error('تعذّر فك الربط', e); }
-    }
-  }
-
-  async function createPerson(name, gender, parent, mother, extra) {
-    extra = extra || {};
-    let createdId = null;
+  // ------------------------------------------------------------------
+  // الحفظ
+  // ------------------------------------------------------------------
+  async function createPersonFromDraft(d, fatherDisplayId, map) {
+    const f0 = fieldsOf(d, map);
+    let result = null;
     const counterRef = db.collection('meta').doc('counter');
     await db.runTransaction(async tx => {
       const snap = await tx.get(counterRef);
       const newId = (snap.exists ? (snap.data().lastId || 0) : 0) + 1;
-      createdId = newId;
       const ref = db.collection('persons').doc();
-      setPrivatePhone(tx, ref.id, extra.phone || '');
+      setPrivatePhone(tx, ref.id, d.phone || '');
       tx.set(ref, {
-        displayId: newId, firstName: name, gender, phoneLast4: phoneLast4Of(extra.phone || ''),
-        status: extra.dead ? 'death' : 'alive', photoURL: '', maritalStatus: extra.married ? 'married' : 'single', spouseFamilies: [], spouseLinks: [],
-        motherId: mother.motherId, motherName: mother.motherName, parentKey: String(parent.displayId),
+        displayId: newId, firstName: d.name, gender: d.g === 'f' ? 'female' : 'male',
+        phoneLast4: phoneLast4Of(d.phone || ''), status: d.status, photoURL: '',
+        maritalStatus: f0.maritalStatus, spouseFamilies: f0.spouseFamilies, spouseLinks: f0.spouseLinks,
+        motherId: f0.motherId, motherName: f0.motherName, parentKey: String(fatherDisplayId),
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
       });
       tx.set(counterRef, { lastId: newId }, { merge: true });
+      result = { displayId: newId, docId: ref.id, written: f0 };
     });
-    return createdId;
-  }
-
-  // ما كُتب في خانات الإضافة ولم يُضغط «إضافة» له — يُضاف تلقائياً قبل الحفظ حتى لا يضيع
-  function commitTypedInputs() {
-    document.querySelectorAll('#rc-panel .rc-sp-fam').forEach(i => {
-      const v = i.value.trim(); if (!v) return;
-      const per = byId(i.closest('.rc-sp').dataset.pid); if (!per) return;
-      const st = editSpouses(per);
-      if (!st.fams.some(f => normalizeArabic(f) === normalizeArabic(v))) st.fams.push(v);
-      setVal(per, 'married', true);
-      i.value = '';
-    });
-    const pids = Array.from(document.querySelectorAll('#rc-panel [data-addname]')).filter(i => i.value.trim()).map(i => i.dataset.addname);
-    pids.forEach(pid => { const b = document.querySelector(`#rc-panel [data-add="${pid}"]`); if (b) b.click(); });
+    return result;
   }
 
   async function saveAll() {
-    commitTypedInputs();
-    const btn = $('rc-save-all');
-    const people = peopleInView();
-    // تُحسب كل التغييرات والأمهات قبل أي حفظ (من الزوجات كما هي الآن)
-    const plan = people.filter(per => !toDelete.has(String(per.displayId))).map(per => ({ per, ch: changesOf(per) })).filter(x => x.ch.texts.length);
-    const dels = Array.from(toDelete).map(byId).filter(Boolean);
-    const adds = [];
-    Object.keys(queue).forEach(pid => (queue[pid] || []).forEach(k => {
-      const parent = byId(pid); if (parent) adds.push({ pid, parent, k, m: resolveMother(parent, k.mother) });
-    }));
-    if (!plan.length && !adds.length && !dels.length) return;
-    if (dels.length && !confirm(`سيتم حذف ${dels.map(d => d.firstName).join('، ')} نهائياً من الشجرة. متأكد؟`)) return;
-    btn.disabled = true; btn.textContent = 'جارٍ الحفظ...';
-    saving = true;
-    let done = 0;
+    if (saving) return;
+    const main = get(view.id); if (!main) return;
+    const ch = changeList();
+    saving = true; render();
+    const map = {}, created = {}, ids = [];
+    let errors = '';
     try {
-      for (const { per, ch } of plan) {
-        const batch = db.batch();
-        batch.update(db.collection('persons').doc(per.id), ch.upd);
-        if (ch.phone !== null) setPrivatePhone(batch, per.id, ch.phone);
-        await batch.commit();
-        if (ch.spouses) await syncReciprocal(per, ch.spouses.old, ch.spouses.links);
-        delete ov[String(per.displayId)]; delete pendingSpouses[String(per.displayId)];
-        logAdminAction('edit', `الاستقبال: تحديث بيانات ${per.firstName || ''} (#${per.displayId}) — ${ch.texts.join('، ')}`);
-        done++;
-      }
-      for (const d of dels) {
-        if (childrenOf(d).length) continue;
-        const delId = Number(d.displayId);
-        // تنظيف الإشارات: روابط الأزواج، والأم عند من يشير إليها
-        for (const o of allPersonsAdmin.filter(x => x.id !== d.id && ((Array.isArray(x.spouseLinks) && x.spouseLinks.some(l => Number(l.id) === delId)) || Number(x.motherId) === delId))) {
-          const upd = {};
-          if (Array.isArray(o.spouseLinks) && o.spouseLinks.some(l => Number(l.id) === delId)) upd.spouseLinks = o.spouseLinks.filter(l => Number(l.id) !== delId);
-          if (Number(o.motherId) === delId) { upd.motherId = null; upd.motherName = ''; }
-          await db.collection('persons').doc(o.id).update(upd);
+      // 1) الأشخاص الجدد: الأب قبل الابن
+      const news = Object.values(D).filter(d => isNew(d.id) && !d.removed);
+      for (let round = 0; round < 20 && news.some(d => map[d.id] == null); round++) {
+        for (const d of news) {
+          if (map[d.id] != null) continue;
+          const fReal = isNew(d.father) ? map[d.father] : d.father;
+          if (fReal == null) continue;
+          const r = await createPersonFromDraft(d, fReal, map);
+          map[d.id] = r.displayId; d.docId = r.docId; created[d.id] = r.written;
+          ids.push({ name: d.name + ' ' + chain(get(d.father), 2), id: r.displayId });
+          logAdminAction('add', `الاستقبال: إضافة ${W(d, 'ابن', 'ابنة')} «${d.name}» (#${r.displayId}) — تحت ${(get(d.father) || {}).name || ''} (#${fReal})`);
         }
-        await db.collection('persons').doc(d.id).delete();
-        try { await db.collection('personsPrivate').doc(d.id).delete(); } catch (e) { console.error('تعذّر حذف الرقم الخاص', e); }
-        logAdminAction('delete', `الاستقبال: حذف ${d.firstName || ''} (#${delId}) — أُضيف بالخطأ`);
-        toDelete.delete(String(delId)); delete ov[String(delId)]; delete pendingSpouses[String(delId)];
-        done++;
       }
-      for (const a of adds) {
-        const id = await createPerson(a.k.name, a.k.gender, a.parent, a.m, a.k);
-        const isSib = String(a.pid) === String(fatherOf(byId(currentId)) && fatherOf(byId(currentId)).displayId);
-        const rel = isSib ? (a.k.gender === 'female' ? 'أخت' : 'أخ') : (a.k.gender === 'female' ? 'ابنة' : 'ابن');
-        logAdminAction('add', `الاستقبال: إضافة ${rel} «${a.k.name}» (#${id}) — تحت ${a.parent.firstName || ''} (#${a.parent.displayId})${a.m.motherName ? '، الأم: ' + a.m.motherName : ''}`);
-        const list = queue[a.pid]; const i = list ? list.indexOf(a.k) : -1; if (i >= 0) list.splice(i, 1);
-        done++;
+      // 2) تحديث كل من تغيّر (مع ربط الجدد بأرقامهم الحقيقية)
+      for (const d of Object.values(D)) {
+        if (d.removed || !d.docId) continue;
+        const now = fieldsOf(d, map);
+        const before = isNew(d.id) ? created[d.id] : fieldsOf(O[d.id], {});
+        const upd = {};
+        Object.keys(now).forEach(k => { if (JSON.stringify(now[k]) !== JSON.stringify(before[k])) upd[k] = now[k]; });
+        const ph = phoneChanged(d);
+        if (ph) { upd.phoneLast4 = phoneLast4Of(d.phone); upd.phone = firebase.firestore.FieldValue.delete(); }
+        if (d === main) { upd.verifiedAt = firebase.firestore.FieldValue.serverTimestamp(); upd.verifiedBy = myEmail(); }
+        if (!Object.keys(upd).length) continue;
+        try {
+          const batch = db.batch();
+          batch.update(db.collection('persons').doc(d.docId), upd);
+          if (ph) setPrivatePhone(batch, d.docId, d.phone);
+          await batch.commit();
+          const realId = isNew(d.id) ? map[d.id] : d.id;
+          const what = changeList().filter(c => !c.add && c.who.endsWith('(' + d.id + ')')).map(c => c.text).join('، ');
+          if (what || !isNew(d.id)) logAdminAction('edit', `الاستقبال: ${d === main ? 'تحقق من بيانات' : 'تحديث'} ${d.name} (#${realId})${what ? ' — ' + what : ''}`);
+        } catch (e) {
+          console.error('تعذّر تحديث', d.name, e);
+          errors += `تعذّر حفظ تعديلات ${d.name}. `;
+        }
       }
-      flash(`✅ تم حفظ ${done} تعديل — ظهرت في الشجرة`);
     } catch (err) {
-      console.error(err); alert('تعذّر حفظ بعض التعديلات: ' + err.message + '\nما لم يُحفظ ما زال في الصفحة، جرّب الحفظ مرة أخرى.');
+      console.error(err);
+      errors += 'توقّف الحفظ: ' + (err.message || err) + ' — ما لم يُحفظ يمكن إعادته من صفحته.';
     } finally {
       saving = false;
-      rerender();
     }
+    view.done = { count: ch.length, ids, name: chain(main, 3), errors, mainId: Object.keys(map).length && isNew(main.id) ? map[main.id] : main.id };
+    resetDraft();
+    render();
+    flash(errors ? '⚠ حُفظ بعضها — راجع الرسالة' : '✅ تم الحفظ — ظهر في الشجرة');
   }
 
   // ------------------------------------------------------------------
-  // تسليم البطاقات (يُحفظ في meta/attendance_YYYY-MM-DD — للمدير فقط)
+  // النافذة السفلية: اختيار الأم أو الزوج(ة) — من الماجد (بحث/إضافة في مكانها) أو من عائلة أخرى
   // ------------------------------------------------------------------
+  function sheetEls() {
+    let bd = $('rw-backdrop'), sh = $('rw-sheet');
+    if (!sh) {
+      bd = document.createElement('div'); bd.id = 'rw-backdrop'; bd.className = 'rw-backdrop'; bd.hidden = true;
+      sh = document.createElement('section'); sh.id = 'rw-sheet'; sh.className = 'rw-sheet'; sh.hidden = true;
+      sh.setAttribute('role', 'dialog'); sh.setAttribute('aria-modal', 'true');
+      document.body.appendChild(bd); document.body.appendChild(sh);
+      bd.addEventListener('click', closeSheet);
+      sh.addEventListener('click', onClick);
+      sh.addEventListener('input', onInput);
+    }
+    return { bd, sh };
+  }
+  function openSheet(st) { S = st; const { bd, sh } = sheetEls(); bd.hidden = false; sh.hidden = false; drawSheet(); }
+  function closeSheet() { S = null; const { bd, sh } = sheetEls(); bd.hidden = true; sh.hidden = true; sh.innerHTML = ''; render(); }
+  function wantG() { const p = get(S.id); return S.kind === 'mother' ? 'f' : (her(p) ? 'm' : 'f'); }
+  function searchDrafts(q, g, exclude) {
+    q = String(q || '').trim(); if (!q) return [];
+    let list;
+    if (/^\d+$/.test(q)) list = allPersonsAdmin.filter(p => String(p.displayId) === q);
+    else {
+      const t = nrm(q).split(' ').filter(x => x && x !== 'بن' && x !== 'بنت').slice(0, 4);
+      if (!t.length) return [];
+      list = allPersonsAdmin.filter(p => p.firstName && matchNameTokensAdmin(p, t));
+    }
+    const out = list.filter(p => (!g || (p.gender === 'female' ? 'f' : 'm') === g) && Number(p.displayId) !== exclude)
+      .slice(0, 10).map(p => get(p.displayId)).filter(Boolean);
+    // الجدد في المسودة أيضاً
+    Object.values(D).filter(d => isNew(d.id) && !d.removed && (!g || d.g === g) && nrm(d.name).startsWith(nrm(q).split(' ')[0])).forEach(d => out.push(d));
+    return out.slice(0, 10);
+  }
+  function drawSheet() {
+    const sh = $('rw-sheet'); const p = get(S.id), g = wantG(), isM = S.kind === 'mother';
+    const who = isM ? 'أم ' + p.name : (her(p) ? 'زوج ' + p.name : 'زوجة ' + p.name);
+    let body;
+    if (S.step === 'new') body = newPersonHtml(p, g);
+    else body = `
+      <h3>${esc(who)}</h3>
+      <div class="rw-seg" data-seg="tab"><button type="button" class="${S.tab === 'in' ? 'on' : ''}" data-v="in">من الماجد</button><button type="button" class="${S.tab === 'out' ? 'on' : ''}" data-v="out">من عائلة أخرى</button></div>
+      ${S.tab === 'in' ? `
+        <input class="rw-inp" id="rw-sq" type="search" placeholder="${g === 'f' ? 'اسمها واسم أبيها، مثل: فاطمة محمد' : 'اسمه واسم أبيه'}" value="${esc(S.q || '')}" autocomplete="off" aria-label="بحث">
+        <div class="rw-sres" id="rw-sres"></div>
+        <button type="button" class="rw-addnew" data-rw="go-new" id="rw-go-new">＋ ${g === 'f' ? 'ليست في الشجرة؟ أضفها الآن' : 'ليس في الشجرة؟ أضفه الآن'}</button>
+      ` : `
+        <label class="rw-field"><span class="rw-lbl">اسم العائلة</span><input class="rw-inp" id="rw-ofam" placeholder="مثل: القحطاني" autocomplete="off"></label>
+        <button type="button" class="btn btn-primary" data-rw="pick-out">${isM ? 'اختيار' : 'إضافة'}</button>
+      `}
+      <button type="button" class="btn btn-secondary" data-rw="close">إغلاق</button>`;
+    sh.innerHTML = '<div class="rw-grip"></div>' + body;
+    if (S.step !== 'new' && S.tab === 'in') { drawSres(); setTimeout(() => { const i = $('rw-sq'); if (i) i.focus(); }, 40); }
+    else if (S.step !== 'new') setTimeout(() => { const i = $('rw-ofam'); if (i) i.focus(); }, 40);
+  }
+  function resRow(x, act) {
+    return `<button type="button" class="rw-res" data-rw="${act}" data-pid="${x.id}"><span><b>${esc(x.name)}</b> <span class="rw-rest">${esc(chain(x, 5).split(' ').slice(1).join(' '))}</span>${x.mother ? `<small>الأم: ${esc(spLabel(x.mother, 2))}</small>` : ''}</span>${idTag(x)}</button>`;
+  }
+  function drawSres() {
+    const box = $('rw-sres'); if (!box) return;
+    const q = (S.q || '').trim(), p = get(S.id);
+    if (!q) { box.innerHTML = ''; return; }
+    const r = searchDrafts(q, wantG(), p.id);
+    box.innerHTML = r.length ? r.map(x => resRow(x, 'pick-in')).join('') : `<div class="rw-empty">لا يوجد «${esc(q)}» في الشجرة.</div>`;
+  }
+  // يمنع العلاقات المستحيلة: أبو الأم/الزوجة لا يكون الشخص نفسه ولا أباه ولا أخاه ولا ابنه
+  function clash(p, fa) {
+    if (!fa) return '';
+    if (String(fa.id) === String(p.id)) return p.name + ' نفسه';
+    if (String(fa.id) === String(p.father)) return 'أبو ' + p.name;
+    if (p.father != null && String(fa.father) === String(p.father)) return 'أخو ' + p.name;
+    if (String(fa.father) === String(p.id)) return 'ابن ' + p.name;
+    return '';
+  }
+  function newPersonHtml(p, g) {
+    const fa = S.newFather != null ? get(S.newFather) : null;
+    const name = (S.newName || '').trim();
+    const bad = clash(p, fa);
+    const dup = fa && name ? kidsOf(fa.id).find(k => k.g === g && nrm(k.name) === nrm(name)) : null;
+    const same = fa ? kidsOf(fa.id).filter(k => k.g === g) : [];
+    const sf = g === 'f';
+    return `
+      <h3>إضافة ${sf ? 'ابنة' : 'ابن'} من الماجد للشجرة</h3>
+      <p class="rw-note">${sf ? 'تُضاف تحت أبيها' : 'يُضاف تحت أبيه'} في فرعه، ثم ${sf ? 'تُربط' : 'يُربط'} مباشرة — بدون مغادرة صفحة ${esc(get(view.id).name)}.</p>
+      <label class="rw-field"><span class="rw-lbl">الاسم الأول</span><input class="rw-inp" id="rw-nn" value="${esc(name)}" autocomplete="off"></label>
+      ${fa ? `
+        <span class="rw-lbl">${sf ? 'أبوها' : 'أبوه'}</span>
+        <div class="rw-chosen"><span><b>${esc(chain(fa, 4))}</b> · ${idTag(fa)}</span><button type="button" data-rw="clear-father">تغيير</button></div>
+        ${bad ? `<div class="rw-preview"><span class="rw-miss-t"><b>⛔ ${esc(fa.name)} هذا هو ${esc(bad)} — لا يمكن.</b></span><span class="rw-note">يوجد أكثر من «${esc(fa.name)}». اضغط «تغيير» واختر الصحيح بالنظر لاسم أبيه وجده.</span></div>` : `
+        <div class="rw-preview">
+          <span>${sf ? 'ستُضاف' : 'سيُضاف'}: <b>${esc(name || '…')} ${esc(chain(fa, 3))}</b></span>
+          ${dup ? `<span class="rw-miss-t"><b>⚠ يوجد «${esc(dup.name)}» تحت نفس الأب ${isNew(dup.id) ? '(أُضيف الآن)' : 'برقم ' + dup.id} — قد ${sf ? 'تكون هي' : 'يكون هو'}.</b></span>` : ''}
+          ${same.length && !dup ? `<span class="rw-note">المسجّلون من ${sf ? 'بناته' : 'أبنائه'}: ${esc(same.map(s => s.name).join('، '))} — تأكّد أنه ليس منهم.</span>` : ''}
+          ${S.kind === 'mother' && get(p.father) ? `<span class="rw-note">وتُسجَّل زوجةً لـ ${esc(chain(get(p.father), 2))} تلقائياً.</span>` : ''}
+        </div>
+        <div class="rw-row">
+          ${dup ? `<button type="button" class="btn btn-secondary" data-rw="pick-in" data-pid="${dup.id}">نعم، ${sf ? 'هي' : 'هو'}</button>` : ''}
+          <button type="button" class="btn btn-primary" data-rw="create-new" ${name ? '' : 'disabled'}>${dup ? 'لا، أضف جديد' + (sf ? 'ة' : '') : 'إضافة وربط'}</button>
+        </div>`}
+      ` : `
+        <label class="rw-field"><span class="rw-lbl">${sf ? 'أبوها' : 'أبوه'} — ابحث باسمه واسم أبيه أو برقمه</span><input class="rw-inp" id="rw-fq" type="search" placeholder="مثل: محمد عبدالله" value="${esc(S.fq || '')}" autocomplete="off"></label>
+        <div class="rw-sres" id="rw-fres">${fatherRes()}</div>
+      `}
+      <button type="button" class="btn btn-secondary" data-rw="back-pick">رجوع</button>`;
+  }
+  function fatherRes() {
+    const q = (S.fq || '').trim(); if (!q) return '';
+    const r = searchDrafts(q, 'm');
+    return r.length ? r.map(x => resRow(x, 'set-father')).join('') : '<div class="rw-empty">لا يوجد. جرّب اسمه واسم أبيه.</div>';
+  }
+
+  // ------------------------------------------------------------------
+  // الأحداث
+  // ------------------------------------------------------------------
+  function dirty() { return changeList().length > 0; }
+
+  function onClick(e) {
+    const b = e.target.closest('[data-rw], [data-seg] button');
+    if (!b) return;
+    const sg = b.parentElement && b.parentElement.dataset.seg;
+    if (sg) {
+      if (sg === 'tab') { S.tab = b.dataset.v; S.q = ''; return drawSheet(); }
+      const d = get(b.parentElement.dataset.id); if (!d) return;
+      if (sg === 'status') d.status = b.dataset.v;
+      if (sg === 'married') {
+        const m = b.dataset.v === '1';
+        if (!m && d.wives.length && !confirm(`سيُزال تسجيل ${W(d, 'زوجاته', 'زوجها')} (${d.wives.map(w => spLabel(w, 2)).join('، ')}).\nمتأكد؟`)) return;
+        d.married = m;
+        if (!m) [...d.wives].forEach(() => removeSpouse(d, 0));
+      }
+      return render();
+    }
+    const a = b.dataset.rw;
+    const d = b.dataset.id != null ? get(b.dataset.id) : null;
+    switch (a) {
+      case 'goto': view.step = Number(b.dataset.i); render(); scrollTop(); break;
+      case 'next': view.step++; render(); scrollTop(); break;
+      case 'prev': view.step = Math.max(0, view.step - 1); render(); scrollTop(); break;
+      case 'cancel': resetDraft(); view = { id: null, step: 0, done: null }; render(); setTimeout(() => $('rc-search').focus(), 30); break;
+      case 'switch': select(b.dataset.id, true); break;
+      case 'toggle': { const k = String(d.id); openCards.has(k) ? openCards.delete(k) : openCards.add(k); render(); break; }
+      case 'mother-wife': case 'card-mother': setMother(d, get(d.father).wives[Number(b.dataset.i)]); render(); break;
+      case 'kid-mother': kidMother[asId(b.dataset.pid)] = Number(b.dataset.i); render(); break;
+      case 'add-kid': {
+        const pid = asId(b.dataset.pid), parent = get(pid), inp = $('rw-add-' + pid);
+        const name = (inp && inp.value || '').trim();
+        if (!name) { if (inp) { inp.focus(); inp.placeholder = 'اكتب الاسم أولاً'; } return; }
+        const dup = kidsOf(pid).find(k => nrm(k.name) === nrm(name) && k.g === b.dataset.g);
+        if (dup) { inp.value = ''; inp.placeholder = `«${dup.name}» موجود مسبقاً (${isNew(dup.id) ? 'جديد' : dup.id})`; inp.focus(); return; }
+        const k = createDraft(name, b.dataset.g, pid);
+        const mi = kidMother[pid] != null ? kidMother[pid] : (parent.wives.length === 1 ? 0 : null);
+        if (mi != null && parent.wives[mi]) k.mother = parent.wives[mi];
+        render();
+        const again = $('rw-add-' + pid); if (again) again.focus({ preventScroll: true });
+        break;
+      }
+      case 'rm-new': removeDraft(d.id); openCards.delete(String(d.id)); render(); break;
+      case 'rm-sp': removeSpouse(d, Number(b.dataset.i)); render(); break;
+      case 'sheet': openSheet({ kind: b.dataset.kind, id: d.id, tab: 'in', q: '', step: 'pick' }); break;
+      case 'close': closeSheet(); break;
+      case 'pick-in': {
+        const t = get(S.id), w = { in: asId(b.dataset.pid) };
+        const tgt = get(w.in), husband = S.kind === 'mother' ? get(t.father) : t;
+        if (tgt && her(tgt) && husband && tgt.wives.length && !tgt.wives.some(x => String(x.in) === String(husband.id))
+            && !confirm(`${tgt.name} مسجّل لها زوج آخر: ${tgt.wives.map(x => spLabel(x, 2)).join('، ')}.\nهل أنت متأكد من ربطها بـ ${husband.name}؟`)) return;
+        if (S.kind === 'mother') setMother(t, w); else addSpouse(t, w);
+        closeSheet(); break;
+      }
+      case 'pick-out': {
+        const fam = ($('rw-ofam').value || '').trim().replace(/^من عائلة\s+/, '').replace(/^(ال)?عائلة\s+/, '');
+        if (!fam) { $('rw-ofam').focus(); return; }
+        const t = get(S.id), w = { out: fam };
+        if (S.kind === 'mother') setMother(t, w); else addSpouse(t, w);
+        closeSheet(); break;
+      }
+      case 'go-new': { const parts = (S.q || '').trim().split(/\s+/); S.step = 'new'; S.newName = parts[0] || ''; S.fq = parts.slice(1).join(' '); S.newFather = null; drawSheet(); break; }
+      case 'back-pick': S.step = 'pick'; drawSheet(); break;
+      case 'set-father': S.newFather = asId(b.dataset.pid); drawSheet(); break;
+      case 'clear-father': S.newFather = null; drawSheet(); break;
+      case 'create-new': {
+        const t = get(S.id), name = (S.newName || '').trim(), fa = get(S.newFather);
+        if (!name || !fa || clash(t, fa)) return;
+        const nd = createDraft(name, wantG(), fa.id);
+        if (S.kind === 'mother') setMother(t, { in: nd.id }); else addSpouse(t, { in: nd.id });
+        closeSheet(); break;
+      }
+      case 'save': saveAll(); break;
+      case 'checkin': toggleCheckin(); break;
+      case 'photo': { const r = realP(view.id); if (r) openAdminEditModal(r); break; }
+      case 'print': { const r = realP(view.done && view.done.mainId); if (r) printCard(r); break; }
+      case 'next-person': view = { id: null, step: 0, done: null }; render(); setTimeout(() => $('rc-search').focus(), 30); break;
+    }
+  }
+  function onInput(e) {
+    const t = e.target;
+    if (t.dataset && t.dataset.phone) { const d = get(t.dataset.phone); if (d) d.phone = t.value.trim(); return; }
+    if (!S) return;
+    if (t.id === 'rw-sq') { S.q = t.value; drawSres(); const g = $('rw-go-new'); if (g && t.value.trim()) g.textContent = `＋ أضف «${t.value.trim().split(/\s+/)[0]}» للشجرة الآن`; }
+    else if (t.id === 'rw-nn') { S.newName = t.value; const c = document.querySelector('#rw-sheet [data-rw="create-new"]'); if (c) c.disabled = !t.value.trim(); }
+    else if (t.id === 'rw-fq') { S.fq = t.value; $('rw-fres').innerHTML = fatherRes(); }
+  }
+  function onKey(e) {
+    if (e.key === 'Escape' && S) return closeSheet();
+    const t = e.target;
+    if (e.key === 'Enter' && t.id && t.id.startsWith('rw-add-')) { e.preventDefault(); t.placeholder = 'اضغط «+ ابن» أو «+ ابنة»'; }
+    if (e.key === 'Enter' && t.id === 'rw-ofam') { e.preventDefault(); const x = document.querySelector('#rw-sheet [data-rw="pick-out"]'); if (x) x.click(); }
+  }
+  function scrollTop() { const p = $('tab-panel-reception'); if (p) p.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+
+  // ------------------------------------------------------------------
+  // البحث عن الشخص عند وصوله
+  // ------------------------------------------------------------------
+  function searchPersons(q) {
+    q = String(q || '').trim(); if (!q) return [];
+    if (/^\d+$/.test(q)) return allPersonsAdmin.filter(p => String(p.displayId) === q);
+    const tokens = nrm(q).split(' ').filter(Boolean).slice(0, 4);
+    const rank = p => { const n = nrm(p.firstName); return n === tokens[0] ? 0 : (n.startsWith(tokens[0]) ? 1 : 2); };
+    return allPersonsAdmin.filter(p => p.firstName && matchNameTokensAdmin(p, tokens))
+      .sort((a, b) => rank(a) - rank(b) || (Number(a.displayId) - Number(b.displayId))).slice(0, 40);
+  }
+  function renderResults() {
+    const box = $('rc-results'), q = $('rc-search').value;
+    if (!q.trim()) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    const list = searchPersons(q);
+    box.innerHTML = list.length ? list.map(p => `
+      <button type="button" class="rc-item" data-id="${Number(p.displayId)}">
+        <img src="${safeImgSrc(p.photoURL, defaultAvatarAdmin(p.gender))}" alt="">
+        <span class="rc-item-name"><b>${esc(p.firstName)}</b> ${esc(ancestorsOfAdmin(p, 4).map(a => a.firstName).filter(Boolean).join(' '))}</span>
+        ${attendance[p.displayId] ? '<span class="rc-item-done" title="استلم بطاقته">✅</span>' : ''}
+        ${p.verifiedAt ? '<span class="rc-item-done" title="تم التحقق من بياناته">☑️</span>' : ''}
+        ${p.status === 'death' ? '<span class="rc-item-dead">متوفى</span>' : ''}
+        <span class="rc-item-id">${Number(p.displayId)}</span>
+      </button>`).join('') : '<div class="rc-noresult">لا يوجد شخص بهذا الرقم أو الاسم</div>';
+    box.style.display = 'block';
+  }
+  function select(id, force) {
+    if (!realP(id)) return;
+    if (!force && view.id != null && String(id) !== String(view.id) && dirty()
+        && !confirm(`لديك ${changeList().length} تعديل غير محفوظ على ${get(view.id).name}.\nإذا انتقلت الآن ستُلغى.\n\nالانتقال بدون حفظ؟`)) return;
+    resetDraft();
+    view = { id: Number(id), step: 0, done: null };
+    $('rc-results').style.display = 'none';
+    $('rc-search').value = '';
+    render();
+    scrollTop();
+  }
+
+  // ------------------------------------------------------------------
+  // تسليم البطاقات (meta/attendance_YYYY-MM-DD)
+  // ------------------------------------------------------------------
+  const todayKey = () => new Date().toLocaleDateString('en-CA');
+  const attendanceRef = () => db.collection('meta').doc('attendance_' + todayKey());
   function listenAttendance() {
     if (attendanceUnsub) return;
     attendanceUnsub = attendanceRef().onSnapshot(snap => {
       const data = snap.exists ? (snap.data().checked || {}) : {};
       attendance = {};
-      Object.keys(data).forEach(k => {
-        const v = data[k] || {};
-        attendance[k] = { at: v.at && v.at.toDate ? v.at.toDate().getTime() : Date.now(), by: v.by || '' };
-      });
-      $('rc-count').textContent = Object.keys(attendance).length;
-      if (currentId) updateCheckinButton();
-      if ($('rc-search').value.trim()) renderResults();
+      Object.keys(data).forEach(k => { const v = data[k] || {}; attendance[k] = { at: v.at && v.at.toDate ? v.at.toDate().getTime() : Date.now(), by: v.by || '' }; });
+      if ($('rc-count')) $('rc-count').textContent = Object.keys(attendance).length;
+      updateCheckinButton();
+      if ($('rc-search') && $('rc-search').value.trim()) renderResults();
     }, err => console.warn('تعذّر قراءة الحضور:', err));
   }
-
+  function currentPersonId() { return view.done ? view.done.mainId : view.id; }
   function updateCheckinButton() {
-    const p = byId(currentId); const btn = $('rc-checkin'); if (!p || !btn) return;
-    const done = attendance[p.displayId];
-    btn.className = 'rc-btn ' + (done ? 'rc-btn-done' : 'rc-btn-primary');
+    const btn = $('rc-checkin'), id = currentPersonId(); if (!btn || id == null) return;
+    const done = attendance[id];
     btn.textContent = done
       ? `✅ استلم بطاقته (${new Date(done.at).toLocaleTimeString('ar-SA-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}) — إلغاء`
       : '🎫 تم تسليم البطاقة';
+    btn.classList.toggle('rw-checked', !!done);
   }
-
   async function toggleCheckin() {
-    const p = byId(currentId); if (!p) return;
-    const n = pendingCount();
-    if (n && !attendance[p.displayId] && confirm(`لديك ${n} تعديل غير محفوظ.\nهل تريد حفظها الآن مع تسليم البطاقة؟`)) await saveAll();
-    const key = 'checked.' + Number(p.displayId);
-    const btn = $('rc-checkin'); btn.disabled = true;
+    const id = currentPersonId(), p = realP(id); if (!p) return;
+    const btn = $('rc-checkin'); if (btn) btn.disabled = true;
+    const key = 'checked.' + Number(id);
     try {
-      if (attendance[p.displayId]) {
-        if (!confirm('إلغاء تسجيل استلام البطاقة؟')) { btn.disabled = false; return; }
+      if (attendance[id]) {
+        if (!confirm('إلغاء تسجيل استلام البطاقة؟')) return;
         await attendanceRef().update({ [key]: firebase.firestore.FieldValue.delete() });
-        logAdminAction('checkin', `الاستقبال: إلغاء تسليم بطاقة ${p.firstName || ''} (#${p.displayId})`);
+        logAdminAction('checkin', `الاستقبال: إلغاء تسليم بطاقة ${p.firstName || ''} (#${id})`);
       } else {
-        await attendanceRef().set({
-          date: todayKey(),
-          checked: { [Number(p.displayId)]: { at: firebase.firestore.FieldValue.serverTimestamp(), by: (auth.currentUser && auth.currentUser.email) || '' } }
-        }, { merge: true });
-        logAdminAction('checkin', `الاستقبال: تسليم بطاقة ${p.firstName || ''} (#${p.displayId})`);
+        await attendanceRef().set({ date: todayKey(), checked: { [Number(id)]: { at: firebase.firestore.FieldValue.serverTimestamp(), by: myEmail() } } }, { merge: true });
+        logAdminAction('checkin', `الاستقبال: تسليم بطاقة ${p.firstName || ''} (#${id})`);
         flash('🎫 تم تسجيل الاستلام');
       }
-    } catch (err) {
-      console.error(err); alert('تعذّر الحفظ: ' + err.message);
-    } finally { btn.disabled = false; }
+    } catch (err) { console.error(err); alert('تعذّر الحفظ: ' + err.message); }
+    finally { if (btn) btn.disabled = false; }
   }
 
-  // ------------------------------------------------------------------
   // طباعة بطاقة واحدة (نفس تصميم تبويب البطاقات)
-  // ------------------------------------------------------------------
   function printCard(p) {
     const box = $('id-cards-print'); if (!box) return;
-    const name = idCardName(p);
-    const dead = p.status === 'death';
+    const name = idCardName(p), dead = p.status === 'death';
     const photo = (p.gender === 'male') ? safeImgSrc(p.photoURL) : '';
     box.innerHTML = `<div class="idc-page"><div class="id-card${dead ? ' dead' : ''}${photo ? ' with-photo' : ''}">
-      <div class="idc-top"></div>
-      <img class="idc-logo" src="logo-header.webp?v=1" alt="">
+      <div class="idc-top"></div><img class="idc-logo" src="logo-header.webp?v=1" alt="">
       ${photo ? `<img class="idc-photo" src="${photo}" alt="">` : '<div class="idc-family">عائلة الماجد</div>'}
       <div class="idc-name"><span>${esc(name)}</span>${dead ? `<small>${p.gender === 'female' ? 'رحمها الله' : 'رحمه الله'}</small>` : ''}</div>
-      <div class="idc-id">الرقم التعريفي<b>${Number(p.displayId)}</b></div>
-      <div class="idc-bottom"></div>
-    </div></div>`;
+      <div class="idc-id">الرقم التعريفي<b>${Number(p.displayId)}</b></div><div class="idc-bottom"></div></div></div>`;
     const restore = () => { window.removeEventListener('afterprint', restore); renderIdCards(); };
     window.addEventListener('afterprint', restore);
     const imgs = Array.from(box.querySelectorAll('img'));
     Promise.all(imgs.map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; }))).then(() => window.print());
   }
 
-  // ------------------------------------------------------------------
   function flash(msg) {
-    let el = document.getElementById('rc-flash');
+    let el = $('rc-flash');
     if (!el) { el = document.createElement('div'); el.id = 'rc-flash'; el.className = 'rc-flash'; document.body.appendChild(el); }
     el.textContent = msg; el.classList.add('show');
-    clearTimeout(flash._t); flash._t = setTimeout(() => el.classList.remove('show'), 2200);
+    clearTimeout(flash._t); flash._t = setTimeout(() => el.classList.remove('show'), 2400);
   }
 
+  // ------------------------------------------------------------------
   let wired = false;
   window.Reception = {
-    // يفتح شخصاً مباشرة (يُستدعى من «البيانات الناقصة» في تبويب جمع البيانات)
-    open(id) {
-      this.onShow();
-      if (byId(id)) select(id);
-    },
     onShow() {
       if (!wired) {
         wired = true;
@@ -838,23 +844,26 @@
           if (e.key === 'Enter') { const first = $('rc-results').querySelector('.rc-item'); if (first) { e.preventDefault(); select(first.dataset.id); } }
           if (e.key === 'Escape') $('rc-results').style.display = 'none';
         });
-        document.addEventListener('click', e => {
-          if (!e.target.closest('.rc-search-wrap')) $('rc-results').style.display = 'none';
-          document.querySelectorAll('.rc-sp-sug').forEach(sg => { if (!sg.parentElement.contains(e.target)) sg.style.display = 'none'; });
-        });
-        // تنبيه عند إغلاق الصفحة مع تعديلات غير محفوظة
-        window.addEventListener('beforeunload', e => { if (pendingCount()) { e.preventDefault(); e.returnValue = ''; } });
+        $('rc-results').addEventListener('click', e => { const it = e.target.closest('.rc-item'); if (it) select(it.dataset.id); });
+        document.addEventListener('click', e => { if (!e.target.closest('.rc-search-wrap')) $('rc-results').style.display = 'none'; });
+        const panel = $('rc-panel');
+        panel.addEventListener('click', onClick);
+        panel.addEventListener('input', onInput);
+        document.addEventListener('keydown', onKey);
+        window.addEventListener('beforeunload', e => { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
       }
       listenAttendance();
-      setTimeout(() => $('rc-search').focus(), 50);
+      if (view.id == null && !view.done) setTimeout(() => $('rc-search').focus(), 50);
     },
-    // فتح شخص مباشرة (من تبويب الحضور مثلاً)
+    // فتح شخص مباشرة (من «جمع البيانات» أو تبويب الحضور)
     open(id) { this.onShow(); select(id); },
+    // تحديث من الشجرة (شخص آخر عدّل البيانات): نعيد الرسم إن لم يكن المستخدم يكتب
     onPersonsUpdated() {
-      if (currentId && $('tab-panel-reception') && $('tab-panel-reception').classList.contains('active')) {
-        const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#rc-panel') && /^(INPUT|SELECT)$/.test(document.activeElement.tagName);
-        if (!typing) rerender();
-      }
+      const tab = $('tab-panel-reception');
+      if (!tab || !tab.classList.contains('active') || S || saving) return;
+      const a = document.activeElement;
+      const typing = a && a.closest && a.closest('#rc-panel') && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName);
+      if (!typing) render();
     }
   };
 })();

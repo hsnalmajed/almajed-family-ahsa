@@ -456,7 +456,8 @@ const DQ_TYPES = [
   { key: 'phone',  label: '📞 الجوال' },
   { key: 'mother', label: '👩 الأم' },
   { key: 'spouse', label: '💍 الزوج / الزوجة' },
-  { key: 'photo',  label: '📷 الصورة' }
+  { key: 'photo',  label: '📷 الصورة' },
+  { key: 'unverified', label: '🕓 لم يُتحقّق منه' }
 ];
 const DQ_CORE = ['phone', 'mother', 'spouse'];      // تُحسب بها نسبة الاكتمال (الصورة اختيارية)
 const dq = { view: 'missing', types: new Set(DQ_CORE), branch: '', q: '', limit: 60, wired: false };
@@ -470,6 +471,8 @@ function dqMissingOf(p) {
   if (isMarriedAdmin(p) && !personFamiliesAdmin(p).length
       && !(Array.isArray(p.spouseLinks) && p.spouseLinks.length)) out.push('spouse');
   if (p.gender !== 'female' && !safeImgSrc(p.photoURL)) out.push('photo');
+  // «آخر تحقق» يُسجَّل عند الحفظ في الاستقبال — من لم يمرّ بالاستقبال بعد
+  if (p.status !== 'death' && !p.verifiedAt) out.push('unverified');
   return out;
 }
 
@@ -555,6 +558,8 @@ function renderDataQuality() {
   const complete = alive.filter(p => !missMap.get(p.displayId).some(k => DQ_CORE.includes(k))).length;
   const pct = alive.length ? Math.round((complete / alive.length) * 100) : 0;
   const typeCount = k => people.filter(p => missMap.get(p.displayId).includes(k)).length;
+  const verifiedN = alive.filter(p => p.verifiedAt).length;
+  const vpct = alive.length ? Math.round((verifiedN / alive.length) * 100) : 0;
   document.getElementById('dq-summary').innerHTML = `
     <div class="dq-meter">
       <div class="dq-meter-top">
@@ -562,6 +567,10 @@ function renderDataQuality() {
         <span class="dq-meter-label">من الأحياء بياناتهم الأساسية مكتملة<br><small>${complete} من ${alive.length} — الجوال، الأم، والزوج أو الزوجة</small></span>
       </div>
       <div class="dq-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
+      <div class="dq-verified">
+        <span>🕓 تحقّقنا من <b>${verifiedN}</b> من ${alive.length} في الاستقبال (${vpct}%)</span>
+        <div class="dq-bar dq-bar-v" role="progressbar" aria-valuenow="${vpct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${vpct}%"></span></div>
+      </div>
     </div>`;
 
   // ---- أزرار أنواع النقص ----
@@ -617,7 +626,7 @@ function dqMissingHtml(list, missMap, kidsMap) {
       <div class="dq-row">
         <div class="dq-who">
           <div class="dq-name">${escapeHtml(dqName(p, 3))} <span class="dq-id">${p.displayId}</span>${p.status === 'death' ? ' <span class="dq-dead">متوفى</span>' : ''}</div>
-          <div class="dq-miss">${miss.map(k => `<span class="dq-tag ${DQ_CORE.includes(k) ? '' : 'soft'}">${label[k]}</span>`).join('')}</div>
+          <div class="dq-miss">${miss.filter(k => DQ_CORE.includes(k) || dq.types.has(k)).map(k => `<span class="dq-tag ${DQ_CORE.includes(k) ? '' : 'soft'}">${label[k]}</span>`).join('')}</div>
           ${needContact ? `<div class="dq-contact">${cs.length
             ? 'للتواصل: ' + cs.map(c => `${escapeHtml(c.rel)} <b>${escapeHtml(dqName(c.person, 1))}</b> ${dqPhoneHtml(c.person)}`).join('<span class="dq-sep"> · أو </span>')
             : '<span class="dq-nocontact">لا يوجد قريب مسجّل برقم جوال</span>'}</div>`
