@@ -2021,7 +2021,9 @@ function setBizToggle(toggle, mode) {
   toggle.hidden = !mode;
   if (!mode) return;
   const n = bizList.length;
-  toggle.innerHTML = `${mode === 'all' ? '▦ عرض الكل' : '↔ عرض كشريط'} <span class="biz-count" aria-label="${bizCountLabel(n)}">${n}</span>`;
+  const label = mode === 'all' ? 'عرض الكل' : 'عرض كشريط';
+  toggle.innerHTML = `${mode === 'all' ? '▦' : '↔'} ${label} <span class="biz-count" aria-hidden="true">${n}</span>`;
+  toggle.setAttribute('aria-label', `${label} — ${bizCountLabel(n)}`);
   toggle.title = bizCountLabel(n);
 }
 
