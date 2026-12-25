@@ -473,6 +473,32 @@ header.site-header .prepared-by .pb-admin svg { width: 17px; height: 17px; }
   border: 1px solid var(--accent); border-radius: 999px; padding: 2px 9px;
 }
 .biz-empty { color: var(--muted); font-size: .88rem; padding: 8px 2px; grid-column: 1 / -1; }
+/* زر العلامة (button) — تصفير مظهر الزر الافتراضي */
+button.biz-item { font: inherit; color: inherit; display: block; width: 100%; }
+button.biz-item .biz-name { display: block; }
+button.biz-item:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.biz-head-actions { display: flex; gap: 8px; align-items: center; }
+.biz-head-actions [hidden] { display: none !important; }
+/* الشريط المتحرك */
+.biz-marquee { overflow: hidden; position: relative; padding: 6px 4px 8px; }
+.biz-track { display: flex; width: max-content; }
+.biz-set { display: flex; gap: 12px; padding-inline-end: 12px; }
+.biz-marquee .biz-item { width: 140px; flex: none; }
+.biz-marquee.is-static .biz-track { margin-inline: auto; }
+.biz-marquee.is-static .biz-set { padding-inline-end: 0; }
+.biz-marquee.is-scroll { overflow-x: auto; scroll-snap-type: x proximity; }
+.biz-marquee.is-scroll .biz-item { scroll-snap-align: start; }
+.biz-marquee.is-moving {
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 5%, #000 95%, transparent 100%);
+          mask-image: linear-gradient(to left, transparent 0, #000 5%, #000 95%, transparent 100%);
+}
+/* الاتجاه من اليسار إلى اليمين ليتوافق مع القراءة العربية */
+.biz-marquee.is-moving .biz-track { animation: bizMarquee var(--biz-dur, 30s) linear infinite; }
+.biz-marquee.is-moving:focus-within .biz-track,
+.biz-marquee.is-moving.is-paused .biz-track { animation-play-state: paused; }
+@media (hover: hover) { .biz-marquee.is-moving:hover .biz-track { animation-play-state: paused; } }
+@keyframes bizMarquee { from { transform: translateX(0); } to { transform: translateX(50%); } }
+@media (max-width: 600px) { .biz-marquee .biz-item { width: 120px; } .biz-marquee .biz-logo { height: 80px; } }
 /* قائمة مجال النشاط القابلة للبحث */
 .cat-combo { position: relative; }
 .cat-combo-input { width: 100%; padding: 11px 34px 11px 14px; border: 1px solid var(--border); border-radius: 10px; font: inherit; font-size: .95rem; background: #fcfbf8; box-sizing: border-box; }

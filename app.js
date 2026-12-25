@@ -1995,22 +1995,100 @@ function listenToBusinesses() {
   }, err => console.error('businesses listen error', err));
 }
 
+// العلامات التجارية: شريط متحرك افتراضياً، مع زر «عرض الكل» للشبكة الكاملة
+let bizView = 'strip';
+let bizResizeTimer = null;
+let bizLastWidth = 0;
+
+function bizItemHtml(b, i) {
+  return `<button type="button" class="biz-item" data-biz="${i}" title="${escapeHtmlLocal(b.bizName || '')}">
+      <img class="biz-logo" src="${safeImgSrc(b.logoURL)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+      <span class="biz-name">${escapeHtmlLocal(b.bizName || '')}</span>
+      ${b.category ? `<span class="biz-cat">${escapeHtmlLocal(b.category)}</span>` : ''}
+    </button>`;
+}
+
 function renderBusinessGrid() {
   const grid = document.getElementById('biz-grid');
+  const toggle = document.getElementById('biz-view-btn');
   if (!grid) return;
+  if (toggle) toggle.hidden = true;
   if (bizList.length === 0) {
+    grid.className = 'biz-grid';
     grid.innerHTML = '<div class="biz-empty">لا توجد علامات تجارية مضافة بعد. كن أول من يضيف نشاطه عبر زر «➕ إضافة».</div>';
     return;
   }
-  grid.innerHTML = bizList.map((b, i) => `
-    <div class="biz-item" data-biz="${i}">
-      <img class="biz-logo" src="${safeImgSrc(b.logoURL)}" alt="${escapeHtmlLocal(b.bizName || '')}" onerror="this.style.visibility='hidden'">
-      <div class="biz-name">${escapeHtmlLocal(b.bizName || '')}</div>
-      <span class="biz-cat">${escapeHtmlLocal(b.category || '')}</span>
-    </div>
-  `).join('');
-  grid.querySelectorAll('[data-biz]').forEach(el => {
-    el.addEventListener('click', () => openBizDetails(bizList[parseInt(el.dataset.biz, 10)]));
+  const items = bizList.map((b, i) => bizItemHtml(b, i)).join('');
+  if (bizView === 'all') {
+    grid.className = 'biz-grid';
+    grid.innerHTML = items;
+    if (toggle) { toggle.hidden = false; toggle.textContent = '↔ عرض كشريط'; }
+    return;
+  }
+  grid.className = 'biz-marquee';
+  grid.innerHTML = `<div class="biz-track"><div class="biz-set">${items}</div></div>`;
+  layoutBizMarquee();
+}
+
+// يقرر: ثابت (العلامات تتسع في الشاشة) أو متحرك (نسخة ثانية للدوران المتصل)
+function layoutBizMarquee() {
+  const grid = document.getElementById('biz-grid');
+  if (!grid || !grid.classList.contains('biz-marquee')) return;
+  const track = grid.querySelector('.biz-track');
+  const set = track && track.querySelector('.biz-set');
+  if (!set) return;
+  track.querySelectorAll('.biz-set.biz-clone').forEach(n => n.remove());
+  grid.classList.remove('is-static', 'is-scroll', 'is-moving');
+  bizLastWidth = grid.clientWidth;
+  const setW = set.getBoundingClientRect().width;
+  const fits = setW <= grid.clientWidth + 1;
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const toggle = document.getElementById('biz-view-btn');
+  if (toggle) { toggle.hidden = fits; toggle.textContent = '▦ عرض الكل'; }
+  if (fits) { grid.classList.add('is-static'); return; }
+  if (reduce) { grid.classList.add('is-scroll'); return; }
+  const clone = set.cloneNode(true);
+  clone.classList.add('biz-clone');
+  clone.setAttribute('aria-hidden', 'true');
+  clone.querySelectorAll('button').forEach(b => { b.tabIndex = -1; });
+  track.appendChild(clone);
+  // سرعة ثابتة تقريباً (~40 بكسل/ث) مهما زاد عدد العلامات
+  track.style.setProperty('--biz-dur', Math.max(14, Math.round(setW / 40)) + 's');
+  grid.classList.add('is-moving');
+}
+
+function setupBizStrip() {
+  const grid = document.getElementById('biz-grid');
+  const toggle = document.getElementById('biz-view-btn');
+  if (!grid || grid.dataset.wired) return;
+  grid.dataset.wired = '1';
+  grid.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-biz]');
+    if (el) openBizDetails(bizList[parseInt(el.dataset.biz, 10)]);
+  });
+  // اللمس: إيقاف مؤقت أثناء الضغط، ويستأنف بعد ثانيتين
+  let resumeTimer = null;
+  grid.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    clearTimeout(resumeTimer);
+    grid.classList.add('is-paused');
+  });
+  const resume = (e) => {
+    if (e.pointerType === 'mouse') return;
+    clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(() => grid.classList.remove('is-paused'), 2000);
+  };
+  grid.addEventListener('pointerup', resume);
+  grid.addEventListener('pointercancel', resume);
+  if (toggle) toggle.addEventListener('click', () => {
+    bizView = bizView === 'all' ? 'strip' : 'all';
+    renderBusinessGrid();
+  });
+  window.addEventListener('resize', () => {
+    clearTimeout(bizResizeTimer);
+    bizResizeTimer = setTimeout(() => {
+      if (grid.clientWidth !== bizLastWidth) layoutBizMarquee();
+    }, 200);
   });
 }
 
@@ -2198,6 +2276,7 @@ function closeBizDetails() {
 // ربط الأحداث عند تحميل الصفحة
 // ---------------------------------------------------------------------
 document.addEventListener('DOMContentLoaded', () => {
+  setupBizStrip();
   listenToBusinesses();
   document.getElementById('biz-add-btn').addEventListener('click', openBizAddModal);
   document.getElementById('close-biz-add-modal-btn').addEventListener('click', closeBizAddModal);
