@@ -29,6 +29,7 @@
   let view = { id: null, step: 0, done: null };
   let openCards = new Set();
   let kidMother = {};
+  let bizD = [], bizForm = null;   // أنشطة تجارية تُضاف مع الحفظ، والنموذج المفتوح
   let S = null;                      // حالة النافذة السفلية
   let saving = false;
   let attendance = {}, attendanceUnsub = null;
@@ -65,7 +66,7 @@
     D[id] = toDraft(r); O[id] = clone(D[id]);
     return D[id];
   }
-  function resetDraft() { D = {}; O = {}; tempN = 1; openCards = new Set(); kidMother = {}; }
+  function resetDraft() { D = {}; O = {}; tempN = 1; openCards = new Set(); kidMother = {}; bizD = []; bizForm = null; }
 
   const her = d => d.g === 'f';
   const W = (d, m, f) => (her(d) ? f : m);
@@ -141,11 +142,12 @@
   // الخطوات
   // ------------------------------------------------------------------
   function stepsFor(p) {
-    const s = [{ k: 'who', t: 'التأكد من الشخص' }, { k: 'self', t: W(p, 'بياناته', 'بياناتها') }];
+    const s = [{ k: 'who', t: isNew(p.id) ? 'تسجيل جديد' : 'التأكد من الشخص' }, { k: 'self', t: W(p, 'بياناته', 'بياناتها') }];
     if (get(p.father)) s.push({ k: 'parents', t: W(p, 'والداه', 'والداها') });
     if (p.married) s.push({ k: 'spouse', t: W(p, 'زوجاته', 'زوجها') });
     if (p.married && !her(p)) s.push({ k: 'kids', t: 'أبناؤه وبناته' });
     if (get(p.father)) s.push({ k: 'sibs', t: W(p, 'إخوانه وأخواته', 'إخوانها وأخواتها') });
+    if (p.status !== 'death') s.push({ k: 'biz', t: W(p, 'نشاطه التجاري', 'نشاطها التجاري') });
     s.push({ k: 'review', t: 'المراجعة والحفظ' });
     return s;
   }
@@ -184,15 +186,17 @@
   }
   function emptyHtml() {
     return `<div class="rc-empty"><div class="rc-empty-ico">🎫</div><div><b>ابحث عن الشخص عند وصوله</b></div>
-      <div>اكتب رقمه التعريفي أو اسمه، ثم مرّ معه على الصفحات بالترتيب — لا يُحفظ شيء حتى تضغط «حفظ» في آخر صفحة.</div></div>`;
+      <div>اكتب رقمه التعريفي أو اسمه، ثم مرّ معه على الصفحات بالترتيب — لا يُحفظ شيء حتى تضغط «حفظ» في آخر صفحة.</div>
+      <button type="button" class="btn btn-secondary rc-reg-btn" data-rw="reg">＋ غير مسجّل في الشجرة؟ سجّله الآن</button></div>`;
   }
   function navHtml(p, k) {
+    if (k === 'who' && isNew(p.id)) return `<div class="rw-nav"><button type="button" class="btn btn-secondary" data-rw="cancel">إلغاء التسجيل</button><button type="button" class="btn btn-primary rw-grow" data-rw="next">✓ ليس مسجّلاً — تابع</button></div>`;
     if (k === 'who') return `<div class="rw-nav"><button type="button" class="btn btn-secondary" data-rw="cancel">ليس هو</button><button type="button" class="btn btn-primary rw-grow" data-rw="next">✓ نعم، هذا هو — ابدأ</button></div>`;
     if (k === 'review') {
       const n = changeList().length;
       return `<div class="rw-nav"><button type="button" class="btn btn-secondary" data-rw="prev">→ السابق</button><button type="button" class="btn btn-primary rw-grow" data-rw="save" ${saving ? 'disabled' : ''}>${saving ? 'جارٍ الحفظ…' : (n ? `💾 حفظ ${n} تعديل` : '✓ تأكيد بدون تعديل')}</button></div>`;
     }
-    return `<div class="rw-nav"><button type="button" class="btn btn-secondary" data-rw="prev">→ السابق</button><button type="button" class="btn btn-primary rw-grow" data-rw="next">${k === 'sibs' ? 'تخطي / التالي ←' : 'التالي ←'}</button></div>`;
+    return `<div class="rw-nav"><button type="button" class="btn btn-secondary" data-rw="prev">→ السابق</button><button type="button" class="btn btn-primary rw-grow" data-rw="next">${k === 'sibs' || (k === 'biz' && !bizD.length && !bizForm) ? 'تخطي / التالي ←' : 'التالي ←'}</button></div>`;
   }
 
   function pageHtml(p, k) {
@@ -202,6 +206,7 @@
     if (k === 'spouse') return spouseBox(p, true);
     if (k === 'kids') return childrenHtml(p, p, false);
     if (k === 'sibs') return childrenHtml(get(p.father), p, true);
+    if (k === 'biz') return bizHtml(p);
     if (k === 'review') return reviewHtml();
     return '';
   }
@@ -215,7 +220,34 @@
       .filter(x => x.displayId !== r.displayId && x.gender === r.gender && nrm(x.firstName) === first && k3(x) === key)
       .map(x => get(x.displayId)).filter(Boolean);
   }
+  // أقرب جد مسجّل فعلاً (لمعرفة الفرع عند تسجيل شخص جديد)
+  function realAncestor(d) { let a = d, n = 0; while (a && isNew(a.id) && n++ < 40) a = get(a.father); return a && !isNew(a.id) ? realP(a.id) : null; }
+  // شخص جديد: نعرض اسمه كما سيُسجَّل، ونبحث عن تشابه قد يعني أنه مسجّل باسم قريب
+  function regWhoHtml(p) {
+    const f = get(p.father), ra = realAncestor(f), head = ra ? branchHeadOf(ra) : null;
+    const first = nrm(p.name), fname = f ? nrm(f.name) : '';
+    const sameFather = f ? kidsOf(f.id).filter(k => k.id !== p.id && k.g === p.g) : [];
+    const similar = allPersonsAdmin.filter(x => (x.gender === 'female' ? 'f' : 'm') === p.g && nrm(x.firstName) === first && String(x.parentKey) !== String(p.father))
+      .filter(x => { const a = ancestorsOfAdmin(x, 1)[0]; return a && nrm(a.firstName) === fname; })
+      .slice(0, 6).map(x => get(x.displayId)).filter(Boolean);
+    return `
+      <div class="rw-box rw-newreg">
+        <div class="rw-idcard"><div class="rw-newic" aria-hidden="true">🆕</div>
+          <div><div class="rw-idname">${esc(chain(p, 6))}</div><span class="rw-id new">${W(p, 'جديد — يأخذ رقمه عند الحفظ', 'جديدة — تأخذ رقمها عند الحفظ')}</span></div></div>
+        <div class="rw-facts">
+          <div><span>الأب</span><span>${f ? esc(chain(f, 4)) + ' ' + idTag(f) : ''}</span></div>
+          <div><span>الفرع</span><span>${head ? 'فرع ' + esc(head.firstName || '') : '—'}</span></div>
+        </div>
+      </div>
+      ${sameFather.length ? `<div class="rw-box"><div class="rw-lbl">${W(p, 'إخوانه', 'أخواتها')} المسجّلون تحت نفس الأب — تأكّد أنه ليس أحدهم باسم مختلف قليلاً:</div>
+        ${sameFather.map(t => `<div class="rw-res"><span><b>${esc(t.name)}</b> ${idTag(t)}</span>${isNew(t.id) ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-rw="switch" data-id="${t.id}">${W(p, 'هو هذا', 'هي هذه')}</button>`}</div>`).join('')}</div>` : ''}
+      ${similar.length ? `<div class="rw-similar"><div class="rw-similar-t">⚠ يوجد بنفس الاسم واسم الأب في مكان آخر من الشجرة</div>
+        <p class="rw-note">ربما سُجّل تحت أب آخر بالخطأ — اسأله عن جده:</p>
+        ${similar.map(t => `<div class="rw-res"><span><b>${esc(chain(t, 6))}</b> ${idTag(t)}</span><button type="button" class="btn btn-secondary btn-sm" data-rw="switch" data-id="${t.id}">${W(p, 'هذا هو', 'هذه هي')}</button></div>`).join('')}</div>` : ''}
+      <p class="rw-tip">اقرأ عليه اسمه كاملاً كما سيُسجَّل. بعد الصفحات يُحفظ ويأخذ رقمه التعريفي، ثم تطبع بطاقته.</p>`;
+  }
   function whoHtml(p) {
+    if (isNew(p.id)) return regWhoHtml(p);
     const f = get(p.father), twins = namesakes(p), real = realP(p.id);
     const photo = real ? safeImgSrc(real.photoURL, defaultAvatarAdmin(real.gender)) : '';
     return `
@@ -265,23 +297,45 @@
     return `<div class="rw-grid2">${phoneInput(d, 'جوال ' + d.name)}${segHtml(d, 'status', [['alive', W(d, 'حي', 'حية')], ['death', W(d, 'متوفى', 'متوفاة')]], d.status)}</div>`;
   }
 
+  // الوالدان: الأب، ثم زوجات الأب كقائمة واحدة يُختار منها «أمه».
+  // إن لم تكن للأب زوجات مسجّلة تُضاف هنا (من الماجد — حتى لو غير مسجّلة في الشجرة — أو من عائلة أخرى)
+  function addedNow(owner, w) { return !O[owner.id] || !O[owner.id].wives.some(x => sameSp(x, w)); }
   function parentsHtml(p) {
     const f = get(p.father);
     const m = p.mother && p.mother.in != null ? get(p.mother.in) : null;
-    const inList = p.mother && f.wives.some(w => sameSp(w, p.mother));
+    const inList = !!(p.mother && f.wives.some(w => sameSp(w, p.mother)));
+    const mfa = m ? get(m.father) : null;
+    const wifeRow = (w, i) => {
+      const on = !!(p.mother && sameSp(p.mother, w)), x = w.in != null ? get(w.in) : null;
+      const src = w.in != null ? (x && isNew(x.id) ? 'من الماجد · تُضاف للشجرة الآن' : 'من الماجد') : 'من خارج العائلة';
+      return `<div class="rw-wife ${on ? 'on' : ''}">
+          <button type="button" class="rw-wife-pick" data-rw="mother-wife" data-id="${p.id}" data-i="${i}" aria-pressed="${on}">
+            <span class="rw-radio" aria-hidden="true"></span>
+            <span class="rw-wife-name"><b>${esc(spLabel(w, 3))}</b><small>${esc(src)}${addedNow(f, w) ? ' · <i>أُضيفت الآن</i>' : ''}</small></span>
+            ${on ? `<span class="rw-wife-tag">${W(p, 'أمه', 'أمها')}</span>` : ''}
+          </button>
+          ${addedNow(f, w) ? `<button type="button" class="rw-x" data-rw="rm-sp" data-id="${f.id}" data-i="${i}" aria-label="إزالة">✕</button>` : ''}
+          ${x && !isNew(x.id) ? idTag(x) : ''}
+        </div>`;
+    };
     return `
       <div class="rw-box">
         <div class="rw-box-h"><span class="rw-box-t">👤 الأب: ${esc(chain(f, 3))}</span>${idTag(f)}</div>
         ${liteFields(f)}
       </div>
       <div class="rw-box">
-        <div class="rw-box-h"><span class="rw-box-t">👩 الأم</span>${p.mother ? '' : '<span class="rw-miss">ناقص</span>'}</div>
-        ${f.wives.length ? `<div class="rw-lbl">زوجات أبيه — اضغط للاختيار</div>
-          <div class="rw-chips">${f.wives.map((w, i) => `<button type="button" class="rw-chip ${p.mother && sameSp(p.mother, w) ? 'on' : ''}" data-rw="mother-wife" data-id="${p.id}" data-i="${i}">${esc(spLabel(w))}</button>`).join('')}</div>` : ''}
-        ${p.mother && !inList ? `<div class="rw-chips"><span class="rw-chip on">${esc(spLabel(p.mother))}</span></div>` : ''}
-        <button type="button" class="rw-chip add" data-rw="sheet" data-kind="mother" data-id="${p.id}">${f.wives.length ? '+ أم أخرى (من الماجد أو من عائلة أخرى)' : '+ تحديد الأم'}</button>
-        ${m ? `<div class="rw-sub"><span class="rw-lbl">بيانات أمه ${idTag(m)}</span>${liteFields(m)}</div>` : ''}
-        <p class="rw-note">الأم التي تختارها تُسجَّل زوجةً لأبيه تلقائياً إن لم تكن مسجّلة.</p>
+        <div class="rw-box-h"><span class="rw-box-t">👩 ${W(p, 'أمه', 'أمها')}</span>${p.mother ? '<span class="rw-ok">✓ محددة</span>' : '<span class="rw-miss">ناقص</span>'}</div>
+        ${f.wives.length ? `
+          <div class="rw-lbl">${f.wives.length > 1 ? `زوجات ${esc(f.name)} (${f.wives.length}) — اضغط على ${W(p, 'أمه', 'أمها')}` : `زوجة ${esc(f.name)} — اضغط عليها إن كانت ${W(p, 'أمه', 'أمها')}`}</div>
+          <div class="rw-wives">${f.wives.map(wifeRow).join('')}</div>`
+        : `<div class="rw-emptybox"><b>لا توجد زوجات مسجّلة لـ ${esc(chain(f, 2))}.</b><br>أضف ${W(p, 'أمه', 'أمها')} هنا: تُسجَّل زوجةً لأبيه و${W(p, 'أمّاً له', 'أمّاً لها')} في خطوة واحدة.</div>`}
+        ${p.mother && !inList ? `<div class="rw-wives"><div class="rw-wife on"><span class="rw-wife-pick"><span class="rw-radio" aria-hidden="true"></span><span class="rw-wife-name"><b>${esc(spLabel(p.mother, 3))}</b><small>مسجّلة سابقاً كنص — اخترها من القائمة أو أضفها لربطها بشكل صحيح</small></span></span></div></div>` : ''}
+        <div class="rw-addrow">
+          ${!inList ? `<button type="button" class="btn btn-primary rw-grow" data-rw="sheet" data-kind="mother" data-id="${p.id}">＋ ${f.wives.length ? W(p, 'أمه ليست بينهن — أضفها', 'أمها ليست بينهن — أضفها') : W(p, 'إضافة أمه', 'إضافة أمها')}</button>` : ''}
+          <button type="button" class="btn btn-secondary ${inList ? 'rw-grow' : ''}" data-rw="sheet" data-kind="spouse" data-id="${f.id}">＋ ${f.wives.length ? 'زوجة أخرى لأبيه' : 'زوجة لأبيه (ليست أمه)'}</button>
+        </div>
+        <p class="rw-note">من الماجد وغير مسجّلة في الشجرة؟ اختر «من الماجد» ثم «أضفها الآن»: تُسجَّل تحت أبيها في فرعه، ثم تُربط زوجةً لأبيه و${W(p, 'أمّاً له', 'أمّاً لها')}.</p>
+        ${m ? `<div class="rw-sub"><span class="rw-lbl">بيانات ${W(p, 'أمه', 'أمها')}: ${esc(chain(m, 5))} ${idTag(m)}${mfa ? '' : ''}</span>${liteFields(m)}</div>` : ''}
       </div>`;
   }
 
@@ -374,6 +428,59 @@
   }
 
   // ------------------------------------------------------------------
+  // النشاط التجاري: يُسأل عنه في الاستقبال، والمالك ورقم التواصل يُعبَّآن تلقائياً من الشخص نفسه
+  // ------------------------------------------------------------------
+  const canWriteBiz = () => ownerView() || !!(window.AdminRole && (window.AdminRole.canTab('biz') || window.AdminRole.canTab('requests')));
+  const knownPhone = d => (String(d.phone || '').replace(/\D/g, '').length >= 5 ? d.phone : '');
+  function bizHtml(p) {
+    const mine = isNew(p.id) ? [] : (typeof allBusinessesAdmin !== 'undefined' ? allBusinessesAdmin : []).filter(b => String(b.ownerId) === String(p.id));
+    const cats = typeof BUSINESS_CATEGORIES_ADMIN !== 'undefined' ? BUSINESS_CATEGORIES_ADMIN : [];
+    const f = bizForm;
+    const ph = knownPhone(p);
+    return `
+      <div class="rw-box">
+        <div class="rw-box-h"><span class="rw-box-t">🏷️ هل ${W(p, 'لديه', 'لديها')} علامة تجارية أو نشاط تجاري؟</span></div>
+        <p class="rw-note">مشروع، متجر، مكتب، حساب يبيع فيه… يُعرض في «العلامات التجارية لأبناء العائلة» في الموقع.</p>
+        ${mine.length ? `<div class="rw-lbl">مسجّل ${W(p, 'له', 'لها')} في الموقع:</div><div class="rw-chips">${mine.map(b => `<span class="rw-chip">✓ ${esc(b.bizName || '')}${b.category ? ' · ' + esc(b.category) : ''}</span>`).join('')}</div>` : ''}
+        ${bizD.length ? `<div class="rw-lbl">سيُضاف عند الحفظ:</div>${bizD.map((b, i) => `
+          <div class="rw-bizrow">${b.logo ? `<img src="${b.logo}" alt="">` : `<span class="rw-bizph">${esc((b.name || '؟').trim().charAt(0))}</span>`}
+            <span><b>${esc(b.name)}</b><small>${esc(b.cat)}${b.phone ? ' · 📞 ' + esc(b.phone) : ''}${b.logo ? '' : ' · بدون شعار'}</small></span>
+            <button type="button" class="rw-x" data-rw="biz-rm" data-i="${i}" aria-label="حذف">✕</button></div>`).join('')}` : ''}
+        ${!f ? `<div class="rw-addrow">
+            ${bizD.length || mine.length ? '' : `<button type="button" class="btn btn-secondary" data-rw="next">لا</button>`}
+            <button type="button" class="btn btn-primary rw-grow" data-rw="biz-new">＋ ${bizD.length || mine.length ? 'نشاط آخر' : 'نعم — أضف نشاطه'}</button>
+          </div>` : `
+        <div class="rw-bizform">
+          <label class="rw-field"><span class="rw-lbl">اسم النشاط أو العلامة <span class="rw-req">*</span></span><input class="rw-inp" data-bizf="name" value="${esc(f.name)}" placeholder="مثل: مطعم الأصالة" autocomplete="off" data-autofocus></label>
+          <label class="rw-field"><span class="rw-lbl">المجال <span class="rw-req">*</span></span><input class="rw-inp" data-bizf="cat" value="${esc(f.cat)}" list="rw-bizcats" placeholder="اختر أو اكتب" autocomplete="off"></label>
+          <datalist id="rw-bizcats">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+          <label class="rw-field"><span class="rw-lbl">رقم التواصل للنشاط <span class="rw-req">*</span></span>
+            <input class="rw-inp" type="tel" dir="ltr" inputmode="tel" data-bizf="phone" value="${esc(f.phone)}" placeholder="05xxxxxxxx">
+            <span class="rw-note">${ph ? (f.phone === ph ? '✓ عُبّئ تلقائياً من جواله — غيّره إن كان للنشاط رقم آخر.' : `<button type="button" class="rw-link" data-rw="biz-ph">استخدام جواله ${esc(ph)}</button>`) : (p.last4 ? `رقمه المسجّل (•••• ${esc(p.last4)}) مخفي عنك — اكتب رقم النشاط.` : 'اكتب رقم النشاط.')}</span></label>
+          <div class="rw-field"><span class="rw-lbl">المالك</span><div class="rw-chosen"><span><b>${esc(chain(p, 4))}</b> · ${idTag(p)}</span><span class="rw-note">تلقائياً</span></div></div>
+          <div class="rw-field"><span class="rw-lbl">الشعار (اختياري)</span>
+            <div class="rw-logo">${f.logo ? `<img src="${f.logo}" alt=""><button type="button" class="rw-link" data-rw="biz-logo-rm">إزالة</button>` : ''}
+              <label class="btn btn-secondary btn-sm rw-filebtn">📷 ${f.logo ? 'تغيير' : 'إضافة صورة'}<input type="file" accept="image/*" data-bizf="logo" hidden></label></div>
+            <span class="rw-note">يمكن إضافته لاحقاً من تبويب «العلامات التجارية».</span></div>
+          ${f.err ? `<p class="rw-miss-t">${esc(f.err)}</p>` : ''}
+          <div class="rw-row"><button type="button" class="btn btn-secondary" data-rw="biz-cancel">إلغاء</button><button type="button" class="btn btn-primary rw-grow" data-rw="biz-ok">✓ إضافة النشاط</button></div>
+        </div>`}
+        <p class="rw-note">${canWriteBiz() ? 'يظهر في الموقع مباشرة بعد الحفظ.' : 'يُرسل عند الحفظ للمراجعة في تبويب «الطلبات»، ثم يظهر في الموقع بعد الموافقة.'} الروابط والموقع وغيرها تُضاف لاحقاً من تبويب «العلامات التجارية».</p>
+      </div>`;
+  }
+  // يحفظ النموذج المفتوح في القائمة؛ quiet = عند «التالي» (لا يُزعج إن كان فارغاً)
+  function commitBizForm(quiet) {
+    const f = bizForm; if (!f) return true;
+    const name = f.name.trim(), cat = f.cat.trim(), phone = f.phone.trim();
+    if (quiet && !name && !cat) { bizForm = null; return true; }
+    const miss = [!name && 'اسم النشاط', !cat && 'المجال', String(phone).replace(/\D/g, '').length < 5 && 'رقم التواصل'].filter(Boolean);
+    if (miss.length) { f.err = 'ينقص: ' + miss.join('، '); render(); return false; }
+    if (bizD.some(b => nrm(b.name) === nrm(name))) { f.err = 'هذا النشاط مضاف مسبقاً في القائمة.'; render(); return false; }
+    bizD.push({ name, cat, phone, logo: f.logo || '' });
+    bizForm = null; return true;
+  }
+
+  // ------------------------------------------------------------------
   // التغييرات (للمراجعة وللحفظ)
   // ------------------------------------------------------------------
   // حقول Firestore المستخرجة من المسودة (مع تحويل الأرقام المؤقتة إلى الحقيقية عند الحفظ)
@@ -398,7 +505,8 @@
       const f = get(d.father);
       const bits = [d.mother ? 'الأم: ' + spLabel(d.mother, 2) : '', d.phone ? '📞 ' + d.phone : '', d.status === 'death' ? W(d, 'متوفى', 'متوفاة') : '',
         d.married ? W(d, 'متزوج', 'متزوجة') + (d.wives.length ? ' — ' + d.wives.map(w => spLabel(w, 2)).join('، ') : '') : ''].filter(Boolean);
-      out.push({ add: true, who: f ? chain(f, 2) : '', text: `إضافة ${W(d, 'ابن', 'ابنة')}: «${d.name}»${bits.length ? ' — ' + bits.join(' — ') : ''}` });
+      const main = String(d.id) === String(view.id);
+      out.push({ add: true, who: f ? chain(f, 2) : '', text: `${main ? '🆕 تسجيل' : 'إضافة'} ${W(d, 'ابن', 'ابنة')}: «${d.name}»${bits.length ? ' — ' + bits.join(' — ') : ''}` });
     });
     touched.filter(d => !isNew(d.id) && O[d.id]).forEach(d => {
       const o = O[d.id], who = chain(d, 2) + ' (' + d.id + ')';
@@ -409,6 +517,8 @@
       o.wives.filter(w => !d.wives.some(x => sameSp(x, w))).forEach(w => out.push({ who, text: `✕ إزالة ${spLabel(w, 2)}` }));
       if (JSON.stringify(d.mother) !== JSON.stringify(o.mother)) out.push({ who, text: '👩 الأم: ' + (spLabel(d.mother, 3) || 'غير محددة') });
     });
+    const main = get(view.id);
+    bizD.forEach(b => out.push({ add: true, who: main ? chain(main, 2) : '', text: `🏷️ نشاط تجاري: «${b.name}» — ${b.cat} — 📞 ${b.phone}${b.logo ? '' : ' — بدون شعار'}${canWriteBiz() ? '' : ' (للمراجعة)'}` }));
     return out;
   }
   function reviewHtml() {
@@ -419,20 +529,31 @@
     return `<p class="rw-tip">اقرأ التعديلات على الشخص قبل الحفظ — ${ch.length} تعديل.</p>` +
       Object.entries(groups).map(([k, arr]) => `<div class="rw-rgroup"><div class="rw-rgroup-t">${esc(k)}</div><ul>${arr.map(c => `<li class="${c.add ? 'add' : ''}"><span>${c.add ? '➕' : '•'}</span><span>${esc(c.add ? c.who + ' ← ' + c.text : c.text)}</span></li>`).join('')}</ul></div>`).join('');
   }
+  function waLink(phone, text) {
+    const n = typeof toWhatsAppNumberAdmin === 'function' ? toWhatsAppNumberAdmin(phone) : '';
+    return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : '';
+  }
   function doneHtml() {
     const s = view.done;
+    const site = location.origin + location.pathname.replace(/admin\.html$/, '');
+    const msg = `${s.isReg ? 'أهلاً وسهلاً، تم تسجيلك في شجرة عائلة الماجد.' : 'شكراً لتحديث بياناتك في شجرة عائلة الماجد.'}\n${s.first}، رقمك التعريفي: ${s.mainId}\nالشجرة: ${site}`;
+    const wa = s.phone ? waLink(s.phone, msg) : '';
     return `
       <div class="rw rw-done">
         <div class="rw-done-ic">✓</div>
-        <div class="rw-done-t">${s.count ? `حُفظ ${s.count} تعديل` : 'تم التحقق من البيانات'}</div>
+        <div class="rw-done-t">${s.isReg ? 'تم التسجيل في الشجرة' : (s.count ? `حُفظ ${s.count} تعديل` : 'تم التحقق من البيانات')}</div>
         <p class="rw-note">${esc(s.name)} — سُجّل أنه تم التحقق من بياناته اليوم.</p>
-        ${s.ids.length ? `<p class="rw-note">الأشخاص الجدد وأرقامهم: ${s.ids.map(x => `${esc(x.name)} <b>${x.id}</b>`).join('، ')}</p>` : ''}
+        ${s.isReg && s.mainId != null ? `<div class="rw-bigid"><span>الرقم التعريفي</span><b>${s.mainId}</b><small>اكتبه له أو اطبع بطاقته الآن</small></div>` : ''}
+        ${s.ids.filter(x => !s.isReg || String(x.id) !== String(s.mainId)).length ? `<p class="rw-note">الأشخاص الجدد وأرقامهم: ${s.ids.filter(x => !s.isReg || String(x.id) !== String(s.mainId)).map(x => `${esc(x.name)} <b>${x.id}</b>`).join('، ')}</p>` : ''}
+        ${(s.biz || []).length ? `<p class="rw-note">🏷️ ${s.biz.map(b => `«${esc(b.name)}» ${b.direct ? 'أُضيف للموقع' : 'أُرسل للمراجعة في «الطلبات»'}`).join('، ')}</p>` : ''}
         ${s.errors ? `<p class="rw-note rw-miss-t">⚠ ${esc(s.errors)}</p>` : ''}
         <div class="rw-done-actions">
-          <button type="button" class="btn btn-primary" id="rc-checkin" data-rw="checkin"></button>
-          <button type="button" class="btn btn-secondary" data-rw="print">🖨️ طباعة بطاقته</button>
+          <button type="button" class="btn btn-primary" data-rw="print">🖨️ طباعة بطاقته</button>
+          <button type="button" class="btn btn-secondary" id="rc-checkin" data-rw="checkin"></button>
+          ${wa ? `<a class="btn btn-secondary rw-wa" href="${wa}" target="_blank" rel="noopener">📲 إرسال رقمه له واتساب</a>` : ''}
           <button type="button" class="btn btn-secondary" data-rw="next-person">الشخص التالي ←</button>
         </div>
+        <p class="rw-note">بعد تسليمه البطاقة اضغط «تم تسليم البطاقة» ليُحتسب حضوره.</p>
       </div>`;
   }
 
@@ -466,7 +587,7 @@
     const main = get(view.id); if (!main) return;
     const ch = changeList();
     saving = true; render();
-    const map = {}, created = {}, ids = [];
+    const map = {}, created = {}, ids = [], bizDone = [];
     let errors = '';
     try {
       // 1) الأشخاص الجدد: الأب قبل الابن
@@ -506,13 +627,32 @@
           errors += `تعذّر حفظ تعديلات ${d.name}. `;
         }
       }
+      // 3) الأنشطة التجارية: المالك هو الشخص نفسه (برقمه الحقيقي بعد الإنشاء)
+      const ownerId = isNew(main.id) ? map[main.id] : main.id;
+      for (const b of bizD) {
+        if (ownerId == null) { errors += `لم يُحفظ نشاط «${b.name}» لأن الشخص لم يُسجَّل. `; continue; }
+        const rec = { bizName: b.name, category: b.cat, bizPhone: b.phone, logoURL: b.logo || '', ownerId: Number(ownerId), ownerRef: chain(main, 3), extras: [] };
+        try {
+          if (canWriteBiz()) {
+            await db.collection('businesses').add({ ...rec, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+            logAdminAction('biz-add', `الاستقبال: إضافة علامة تجارية «${b.name}» — المالك ${rec.ownerRef} (#${ownerId})`);
+            bizDone.push({ name: b.name, direct: true });
+          } else {
+            await db.collection('requests').add({ ...rec, requestType: 'business', requestStatus: 'pending', source: 'reception', submittedBy: myEmail(), createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+            logAdminAction('request', `الاستقبال: طلب علامة تجارية «${b.name}» — المالك ${rec.ownerRef} (#${ownerId})`);
+            bizDone.push({ name: b.name, direct: false });
+          }
+        } catch (e) { console.error(e); errors += `تعذّر حفظ نشاط «${b.name}». `; }
+      }
     } catch (err) {
       console.error(err);
       errors += 'توقّف الحفظ: ' + (err.message || err) + ' — ما لم يُحفظ يمكن إعادته من صفحته.';
     } finally {
       saving = false;
     }
-    view.done = { count: ch.length, ids, name: chain(main, 3), errors, mainId: Object.keys(map).length && isNew(main.id) ? map[main.id] : main.id };
+    const isReg = isNew(main.id);
+    view.done = { count: ch.length, ids, name: chain(main, 3), first: main.name, errors, isReg, phone: main.phone || '', biz: bizDone,
+      mainId: isReg ? (map[main.id] != null ? map[main.id] : null) : main.id };
     resetDraft();
     render();
     flash(errors ? '⚠ حُفظ بعضها — راجع الرسالة' : '✅ تم الحفظ — ظهر في الشجرة');
@@ -535,8 +675,8 @@
     return { bd, sh };
   }
   function openSheet(st) { S = st; const { bd, sh } = sheetEls(); bd.hidden = false; sh.hidden = false; drawSheet(); }
-  function closeSheet() { S = null; const { bd, sh } = sheetEls(); bd.hidden = true; sh.hidden = true; sh.innerHTML = ''; render(); }
-  function wantG() { const p = get(S.id); return S.kind === 'mother' ? 'f' : (her(p) ? 'm' : 'f'); }
+  function closeSheet() { dropTmpFather(); S = null; const { bd, sh } = sheetEls(); bd.hidden = true; sh.hidden = true; sh.innerHTML = ''; render(); }
+  function wantG() { if (S.kind === 'reg') return S.g; const p = get(S.id); return S.kind === 'mother' ? 'f' : (her(p) ? 'm' : 'f'); }
   function searchDrafts(q, g, exclude) {
     q = String(q || '').trim(); if (!q) return [];
     let list;
@@ -553,25 +693,32 @@
     return out.slice(0, 10);
   }
   function drawSheet() {
-    const sh = $('rw-sheet'); const p = get(S.id), g = wantG(), isM = S.kind === 'mother';
-    const who = isM ? 'أم ' + p.name : (her(p) ? 'زوج ' + p.name : 'زوجة ' + p.name);
+    const sh = $('rw-sheet');
     let body;
-    if (S.step === 'new') body = newPersonHtml(p, g);
-    else body = `
+    if (S.step === 'newfa') body = newFatherHtml();
+    else if (S.kind === 'reg' || S.step === 'new') body = newPersonHtml(S.kind === 'reg' ? null : get(S.id), wantG());
+    else {
+      const p = get(S.id), g = wantG(), isM = S.kind === 'mother';
+      const who = isM ? W(p, 'أم ', 'أم ') + p.name : (her(p) ? 'زوج ' + p.name : 'زوجة ' + chain(p, 2));
+      body = `
       <h3>${esc(who)}</h3>
+      ${isM ? `<p class="rw-note">تُسجَّل زوجةً لـ ${esc(chain(get(p.father), 2))} و${W(p, 'أمّاً له', 'أمّاً لها')} معاً.</p>` : ''}
       <div class="rw-seg" data-seg="tab"><button type="button" class="${S.tab === 'in' ? 'on' : ''}" data-v="in">من الماجد</button><button type="button" class="${S.tab === 'out' ? 'on' : ''}" data-v="out">من عائلة أخرى</button></div>
       ${S.tab === 'in' ? `
         <input class="rw-inp" id="rw-sq" type="search" placeholder="${g === 'f' ? 'اسمها واسم أبيها، مثل: فاطمة محمد' : 'اسمه واسم أبيه'}" value="${esc(S.q || '')}" autocomplete="off" aria-label="بحث">
         <div class="rw-sres" id="rw-sres"></div>
-        <button type="button" class="rw-addnew" data-rw="go-new" id="rw-go-new">＋ ${g === 'f' ? 'ليست في الشجرة؟ أضفها الآن' : 'ليس في الشجرة؟ أضفه الآن'}</button>
+        <button type="button" class="rw-addnew" data-rw="go-new" id="rw-go-new">＋ ${g === 'f' ? 'من الماجد وليست في الشجرة؟ أضفها الآن تحت أبيها' : 'من الماجد وليس في الشجرة؟ أضفه الآن تحت أبيه'}</button>
       ` : `
         <label class="rw-field"><span class="rw-lbl">اسم العائلة</span><input class="rw-inp" id="rw-ofam" placeholder="مثل: القحطاني" autocomplete="off"></label>
         <button type="button" class="btn btn-primary" data-rw="pick-out">${isM ? 'اختيار' : 'إضافة'}</button>
-      `}
-      <button type="button" class="btn btn-secondary" data-rw="close">إغلاق</button>`;
-    sh.innerHTML = '<div class="rw-grip"></div>' + body;
-    if (S.step !== 'new' && S.tab === 'in') { drawSres(); setTimeout(() => { const i = $('rw-sq'); if (i) i.focus(); }, 40); }
-    else if (S.step !== 'new') setTimeout(() => { const i = $('rw-ofam'); if (i) i.focus(); }, 40);
+      `}`;
+    }
+    sh.innerHTML = '<div class="rw-grip"></div>' + body + '<button type="button" class="btn btn-secondary" data-rw="close">إغلاق</button>';
+    const focusId = S.step === 'newfa' ? (S.fname ? 'rw-gq' : 'rw-fn')
+      : (S.kind === 'reg' || S.step === 'new') ? (S.newName ? (S.newFather != null ? null : 'rw-fq') : 'rw-nn')
+      : (S.tab === 'in' ? 'rw-sq' : 'rw-ofam');
+    if (S.step !== 'new' && S.step !== 'newfa' && S.kind !== 'reg' && S.tab === 'in') drawSres();
+    if (focusId) setTimeout(() => { const i = $(focusId); if (i) i.focus(); }, 40);
   }
   function resRow(x, act) {
     return `<button type="button" class="rw-res" data-rw="${act}" data-pid="${x.id}"><span><b>${esc(x.name)}</b> <span class="rw-rest">${esc(chain(x, 5).split(' ').slice(1).join(' '))}</span>${x.mother ? `<small>الأم: ${esc(spLabel(x.mother, 2))}</small>` : ''}</span>${idTag(x)}</button>`;
@@ -583,50 +730,108 @@
     const r = searchDrafts(q, wantG(), p.id);
     box.innerHTML = r.length ? r.map(x => resRow(x, 'pick-in')).join('') : `<div class="rw-empty">لا يوجد «${esc(q)}» في الشجرة.</div>`;
   }
-  // يمنع العلاقات المستحيلة: أبو الأم/الزوجة لا يكون الشخص نفسه ولا أباه ولا أخاه ولا ابنه
+  // يمنع العلاقات المستحيلة: أبو الأم/الزوجة لا يكون الشخص نفسه ولا أحد أجداده ولا أخاه ولا ابنه
   function clash(p, fa) {
-    if (!fa) return '';
+    if (!fa || !p) return '';
     if (String(fa.id) === String(p.id)) return p.name + ' نفسه';
-    if (String(fa.id) === String(p.father)) return 'أبو ' + p.name;
+    let a = get(p.father), n = 0;
+    while (a && n++ < 40) {
+      if (String(a.id) === String(fa.id)) return (n === 1 ? 'أبو ' : 'جد ') + p.name;
+      a = get(a.father);
+    }
     if (p.father != null && String(fa.father) === String(p.father)) return 'أخو ' + p.name;
     if (String(fa.father) === String(p.id)) return 'ابن ' + p.name;
     return '';
   }
+  // للأم نتحقق من الشخص ومن أبيه (زوجها)؛ للزوج(ة) من الشخص نفسه
+  function sheetClash(fa) {
+    if (!S || S.kind === 'reg') return '';
+    const p = get(S.id);
+    return clash(p, fa) || (S.kind === 'mother' ? clash(get(p.father), fa) : '');
+  }
+  // الأب المؤقت الذي أُضيف داخل النافذة ولم يُستخدم يُحذف حتى لا يُنشأ بلا داعٍ
+  function dropTmpFather() {
+    if (!S || S.tmpFather == null) return;
+    const t = S.tmpFather;
+    const used = Object.values(D).some(d => !d.removed && String(d.father) === String(t));
+    if (!used) removeDraft(t);
+    if (String(S.newFather) === String(t)) S.newFather = null;
+    S.tmpFather = null;
+  }
+
+  // إضافة شخص من الماجد في مكانه الصحيح (تحت أبيه) — لأم/زوجة/زوج غير مسجّلين، أو لتسجيل شخص جديد كلياً
   function newPersonHtml(p, g) {
+    const reg = S.kind === 'reg';
     const fa = S.newFather != null ? get(S.newFather) : null;
     const name = (S.newName || '').trim();
-    const bad = clash(p, fa);
-    const dup = fa && name ? kidsOf(fa.id).find(k => k.g === g && nrm(k.name) === nrm(name)) : null;
-    const same = fa ? kidsOf(fa.id).filter(k => k.g === g) : [];
+    const bad = sheetClash(fa);
     const sf = g === 'f';
+    const dup = fa && name ? kidsOf(fa.id).find(k => k.g === g && nrm(k.name) === nrm(name)) : null;
+    const same = fa ? kidsOf(fa.id).filter(k => k.g === g && (!dup || k.id !== dup.id)) : [];
+    const head = reg ? 'تسجيل شخص جديد في الشجرة' : `إضافة ${sf ? 'ابنة' : 'ابن'} من الماجد للشجرة`;
+    const note = reg ? 'لمن ليس مسجّلاً نهائياً: حدّد اسمه وأباه، ثم تكمل بياناته في الصفحات المعتادة ويأخذ رقمه التعريفي عند الحفظ.'
+      : `${sf ? 'تُضاف تحت أبيها' : 'يُضاف تحت أبيه'} في فرعه، ثم ${sf ? 'تُربط' : 'يُربط'} مباشرة — بدون مغادرة صفحة ${esc(get(view.id).name)}.`;
     return `
-      <h3>إضافة ${sf ? 'ابنة' : 'ابن'} من الماجد للشجرة</h3>
-      <p class="rw-note">${sf ? 'تُضاف تحت أبيها' : 'يُضاف تحت أبيه'} في فرعه، ثم ${sf ? 'تُربط' : 'يُربط'} مباشرة — بدون مغادرة صفحة ${esc(get(view.id).name)}.</p>
+      <h3>${head}</h3>
+      <p class="rw-note">${note}</p>
+      ${reg ? `<div class="rw-field"><span class="rw-lbl">الجنس</span><div class="rw-seg" data-seg="reg-g"><button type="button" data-v="m" class="${g === 'm' ? 'on' : ''}">👦 ذكر</button><button type="button" data-v="f" class="${g === 'f' ? 'on' : ''}">👧 أنثى</button></div></div>` : ''}
       <label class="rw-field"><span class="rw-lbl">الاسم الأول</span><input class="rw-inp" id="rw-nn" value="${esc(name)}" autocomplete="off"></label>
       ${fa ? `
         <span class="rw-lbl">${sf ? 'أبوها' : 'أبوه'}</span>
         <div class="rw-chosen"><span><b>${esc(chain(fa, 4))}</b> · ${idTag(fa)}</span><button type="button" data-rw="clear-father">تغيير</button></div>
-        ${bad ? `<div class="rw-preview"><span class="rw-miss-t"><b>⛔ ${esc(fa.name)} هذا هو ${esc(bad)} — لا يمكن.</b></span><span class="rw-note">يوجد أكثر من «${esc(fa.name)}». اضغط «تغيير» واختر الصحيح بالنظر لاسم أبيه وجده.</span></div>` : `
+        ${bad ? `<div class="rw-preview"><span class="rw-miss-t"><b>⛔ ${esc(fa.name)} هذا هو ${esc(bad)} — لا يمكن.</b></span><span class="rw-note">قد يوجد أكثر من «${esc(fa.name)}». اضغط «تغيير» واختر الصحيح بالنظر لاسم أبيه وجده.</span></div>` : `
         <div class="rw-preview">
-          <span>${sf ? 'ستُضاف' : 'سيُضاف'}: <b>${esc(name || '…')} ${esc(chain(fa, 3))}</b></span>
-          ${dup ? `<span class="rw-miss-t"><b>⚠ يوجد «${esc(dup.name)}» تحت نفس الأب ${isNew(dup.id) ? '(أُضيف الآن)' : 'برقم ' + dup.id} — قد ${sf ? 'تكون هي' : 'يكون هو'}.</b></span>` : ''}
-          ${same.length && !dup ? `<span class="rw-note">المسجّلون من ${sf ? 'بناته' : 'أبنائه'}: ${esc(same.map(s => s.name).join('، '))} — تأكّد أنه ليس منهم.</span>` : ''}
-          ${S.kind === 'mother' && get(p.father) ? `<span class="rw-note">وتُسجَّل زوجةً لـ ${esc(chain(get(p.father), 2))} تلقائياً.</span>` : ''}
+          <span>${sf ? 'ستُضاف' : 'سيُضاف'}: <b>${esc(name || '…')} ${esc(chain(fa, 4))}</b></span>
+          ${dup ? `<span class="rw-miss-t"><b>⚠ يوجد «${esc(dup.name)}» تحت نفس الأب ${isNew(dup.id) ? '(أُضيف الآن)' : 'برقم ' + dup.id} — غالباً ${sf ? 'هي نفسها' : 'هو نفسه'}.</b></span>` : ''}
+          ${same.length ? `<span class="rw-note">المسجّلون من ${sf ? 'بناته' : 'أبنائه'}: ${esc(same.map(s => s.name).join('، '))} — تأكّد أنه ليس منهم.</span>` : ''}
+          ${S.kind === 'mother' ? `<span class="rw-note">وتُسجَّل زوجةً لـ ${esc(chain(get(get(S.id).father), 2))} وأمّاً لـ ${esc(get(S.id).name)}.</span>` : ''}
+          ${S.kind === 'spouse' ? `<span class="rw-note">${sf ? 'وتُسجَّل زوجةً لـ' : 'ويُسجَّل زوجاً لـ'} ${esc(chain(get(S.id), 2))}.</span>` : ''}
         </div>
         <div class="rw-row">
-          ${dup ? `<button type="button" class="btn btn-secondary" data-rw="pick-in" data-pid="${dup.id}">نعم، ${sf ? 'هي' : 'هو'}</button>` : ''}
-          <button type="button" class="btn btn-primary" data-rw="create-new" ${name ? '' : 'disabled'}>${dup ? 'لا، أضف جديد' + (sf ? 'ة' : '') : 'إضافة وربط'}</button>
+          ${dup && !(reg && isNew(dup.id)) ? `<button type="button" class="btn btn-secondary" data-rw="${reg ? 'switch' : 'pick-in'}" data-pid="${dup.id}" data-id="${dup.id}">${reg ? 'نعم — افتح سجله' : `نعم، ${sf ? 'هي' : 'هو'}`}</button>` : ''}
+          <button type="button" class="btn btn-primary" data-rw="create-new" ${name ? '' : 'disabled'}>${dup ? 'لا، ' + (reg ? 'سجّل شخصاً آخر' : 'أضف جديد' + (sf ? 'ة' : '')) : (reg ? 'متابعة التسجيل ←' : 'إضافة وربط')}</button>
         </div>`}
       ` : `
         <label class="rw-field"><span class="rw-lbl">${sf ? 'أبوها' : 'أبوه'} — ابحث باسمه واسم أبيه أو برقمه</span><input class="rw-inp" id="rw-fq" type="search" placeholder="مثل: محمد عبدالله" value="${esc(S.fq || '')}" autocomplete="off"></label>
         <div class="rw-sres" id="rw-fres">${fatherRes()}</div>
+        <button type="button" class="rw-addnew" data-rw="go-newfa">＋ ${sf ? 'أبوها' : 'أبوه'} غير مسجّل أيضاً؟ أضفه أولاً تحت أبيه</button>
       `}
-      <button type="button" class="btn btn-secondary" data-rw="back-pick">رجوع</button>`;
+      ${reg ? '' : '<button type="button" class="btn btn-secondary" data-rw="back-pick">رجوع</button>'}`;
   }
   function fatherRes() {
     const q = (S.fq || '').trim(); if (!q) return '';
     const r = searchDrafts(q, 'm');
-    return r.length ? r.map(x => resRow(x, 'set-father')).join('') : '<div class="rw-empty">لا يوجد. جرّب اسمه واسم أبيه.</div>';
+    return r.length ? r.map(x => resRow(x, 'set-father')).join('') : '<div class="rw-empty">لا يوجد. جرّب اسمه واسم أبيه، أو أضفه من الزر بالأسفل.</div>';
+  }
+  // إضافة الأب نفسه إن لم يكن مسجّلاً (مستوى واحد: تحت جدّه)
+  function newFatherHtml() {
+    const gf = S.gf != null ? get(S.gf) : null;
+    const name = (S.fname || '').trim();
+    const dup = gf && name ? kidsOf(gf.id).find(k => k.g === 'm' && nrm(k.name) === nrm(name)) : null;
+    const forWhom = (S.newName || '').trim() || (wantG() === 'f' ? 'ها' : 'ه');
+    return `
+      <h3>إضافة أبي «${esc(forWhom)}» أولاً</h3>
+      <p class="rw-note">يُضاف تحت أبيه (الجد)، ثم نعود لإضافة «${esc(forWhom)}» تحته.</p>
+      <label class="rw-field"><span class="rw-lbl">اسم الأب الأول</span><input class="rw-inp" id="rw-fn" value="${esc(name)}" autocomplete="off"></label>
+      ${gf ? `
+        <span class="rw-lbl">أبوه (الجد)</span>
+        <div class="rw-chosen"><span><b>${esc(chain(gf, 4))}</b> · ${idTag(gf)}</span><button type="button" data-rw="clear-gf">تغيير</button></div>
+        <div class="rw-preview"><span>سيُضاف: <b>${esc(name || '…')} ${esc(chain(gf, 4))}</b></span>
+          ${dup ? `<span class="rw-miss-t"><b>⚠ «${esc(dup.name)}» مسجّل تحت نفس الجد ${isNew(dup.id) ? '(أُضيف الآن)' : 'برقم ' + dup.id} — غالباً هو نفسه.</b></span>` : ''}</div>
+        <div class="rw-row">
+          ${dup ? `<button type="button" class="btn btn-secondary" data-rw="set-father" data-pid="${dup.id}">نعم، هو</button>` : ''}
+          <button type="button" class="btn btn-primary" data-rw="create-fa" ${name ? '' : 'disabled'}>${dup ? 'لا، أضف جديداً' : 'إضافة واختياره أباً'}</button>
+        </div>
+      ` : `
+        <label class="rw-field"><span class="rw-lbl">أبوه (الجد) — ابحث باسمه واسم أبيه أو برقمه</span><input class="rw-inp" id="rw-gq" type="search" value="${esc(S.gq || '')}" autocomplete="off"></label>
+        <div class="rw-sres" id="rw-gres">${gfRes()}</div>
+      `}
+      <button type="button" class="btn btn-secondary" data-rw="back-new">رجوع</button>`;
+  }
+  function gfRes() {
+    const q = (S.gq || '').trim(); if (!q) return '';
+    const r = searchDrafts(q, 'm');
+    return r.length ? r.map(x => resRow(x, 'set-gf')).join('') : '<div class="rw-empty">لا يوجد. جرّب اسمه واسم أبيه.</div>';
   }
 
   // ------------------------------------------------------------------
@@ -640,6 +845,7 @@
     const sg = b.parentElement && b.parentElement.dataset.seg;
     if (sg) {
       if (sg === 'tab') { S.tab = b.dataset.v; S.q = ''; return drawSheet(); }
+      if (sg === 'reg-g') { S.g = b.dataset.v; return drawSheet(); }
       const d = get(b.parentElement.dataset.id); if (!d) return;
       if (sg === 'status') d.status = b.dataset.v;
       if (sg === 'married') {
@@ -653,11 +859,11 @@
     const a = b.dataset.rw;
     const d = b.dataset.id != null ? get(b.dataset.id) : null;
     switch (a) {
-      case 'goto': view.step = Number(b.dataset.i); render(); scrollTop(); break;
-      case 'next': view.step++; render(); scrollTop(); break;
-      case 'prev': view.step = Math.max(0, view.step - 1); render(); scrollTop(); break;
+      case 'goto': if (bizForm && !commitBizForm(true)) return; view.step = Number(b.dataset.i); render(); scrollTop(); break;
+      case 'next': if (bizForm && !commitBizForm(true)) return; view.step++; render(); scrollTop(); break;
+      case 'prev': bizForm = null; view.step = Math.max(0, view.step - 1); render(); scrollTop(); break;
       case 'cancel': resetDraft(); view = { id: null, step: 0, done: null }; render(); setTimeout(() => $('rc-search').focus(), 30); break;
-      case 'switch': select(b.dataset.id, true); break;
+      case 'switch': if (S) closeSheet(); select(b.dataset.id, true); break;
       case 'toggle': { const k = String(d.id); openCards.has(k) ? openCards.delete(k) : openCards.add(k); render(); break; }
       case 'mother-wife': case 'card-mother': setMother(d, get(d.father).wives[Number(b.dataset.i)]); render(); break;
       case 'kid-mother': kidMother[asId(b.dataset.pid)] = Number(b.dataset.i); render(); break;
@@ -675,12 +881,27 @@
         break;
       }
       case 'rm-new': removeDraft(d.id); openCards.delete(String(d.id)); render(); break;
-      case 'rm-sp': removeSpouse(d, Number(b.dataset.i)); render(); break;
+      case 'rm-sp': {
+        const w = d.wives[Number(b.dataset.i)];
+        removeSpouse(d, Number(b.dataset.i));
+        if (w) {
+          // من اختيرت أمّاً في هذه الجلسة فقط تُلغى (لا نمسّ ما هو محفوظ سابقاً)
+          Object.values(D).forEach(x => {
+            if (x.removed || !x.mother || !sameSp(x.mother, w) || String(x.father) !== String(d.id)) return;
+            const was = O[x.id] && O[x.id].mother;
+            if (!was || !sameSp(was, w)) x.mother = was || null;
+          });
+          if (w.in != null && isNew(w.in)) removeDraft(w.in);   // أُضيفت للشجرة الآن ثم أُزيلت: لا تُنشأ
+        }
+        render(); break;
+      }
       case 'sheet': openSheet({ kind: b.dataset.kind, id: d.id, tab: 'in', q: '', step: 'pick' }); break;
       case 'close': closeSheet(); break;
       case 'pick-in': {
         const t = get(S.id), w = { in: asId(b.dataset.pid) };
         const tgt = get(w.in), husband = S.kind === 'mother' ? get(t.father) : t;
+        const why = tgt ? sheetClash(get(tgt.father)) : '';
+        if (why) { alert(`لا يمكن: أبو ${tgt.name} هو ${why}.\nتأكّد أنك اخترت الشخص الصحيح.`); return; }
         if (tgt && her(tgt) && husband && tgt.wives.length && !tgt.wives.some(x => String(x.in) === String(husband.id))
             && !confirm(`${tgt.name} مسجّل لها زوج آخر: ${tgt.wives.map(x => spLabel(x, 2)).join('، ')}.\nهل أنت متأكد من ربطها بـ ${husband.name}؟`)) return;
         if (S.kind === 'mother') setMother(t, w); else addSpouse(t, w);
@@ -694,30 +915,62 @@
         closeSheet(); break;
       }
       case 'go-new': { const parts = (S.q || '').trim().split(/\s+/); S.step = 'new'; S.newName = parts[0] || ''; S.fq = parts.slice(1).join(' '); S.newFather = null; drawSheet(); break; }
-      case 'back-pick': S.step = 'pick'; drawSheet(); break;
-      case 'set-father': S.newFather = asId(b.dataset.pid); drawSheet(); break;
-      case 'clear-father': S.newFather = null; drawSheet(); break;
+      case 'back-pick': dropTmpFather(); S.step = 'pick'; drawSheet(); break;
+      case 'set-father': {
+        const id = asId(b.dataset.pid);
+        if (S.tmpFather != null && String(S.tmpFather) !== String(id)) dropTmpFather();
+        S.newFather = id; S.step = 'new'; drawSheet(); break;
+      }
+      case 'clear-father': dropTmpFather(); S.newFather = null; drawSheet(); break;
+      case 'go-newfa': { const parts = (S.fq || '').trim().split(/\s+/).filter(Boolean); S.step = 'newfa'; S.fname = parts[0] || ''; S.gq = parts.slice(1).join(' '); S.gf = null; drawSheet(); break; }
+      case 'back-new': S.step = 'new'; drawSheet(); break;
+      case 'set-gf': S.gf = asId(b.dataset.pid); drawSheet(); break;
+      case 'clear-gf': S.gf = null; drawSheet(); break;
+      case 'create-fa': {
+        const gf = get(S.gf), name = (S.fname || '').trim();
+        if (!gf || !name) return;
+        dropTmpFather();
+        const nf = createDraft(name, 'm', gf.id);
+        nf.married = true;
+        S.tmpFather = nf.id; S.newFather = nf.id; S.step = 'new'; S.fq = '';
+        drawSheet(); break;
+      }
+      case 'reg': startReg(''); break;
+      case 'biz-new': { const p = get(view.id); bizForm = { name: '', cat: '', phone: knownPhone(p), logo: '', err: '' }; render(); break; }
+      case 'biz-ok': if (commitBizForm(false)) render(); break;
+      case 'biz-cancel': bizForm = null; render(); break;
+      case 'biz-rm': bizD.splice(Number(b.dataset.i), 1); render(); break;
+      case 'biz-ph': if (bizForm) { bizForm.phone = knownPhone(get(view.id)); render(); } break;
+      case 'biz-logo-rm': if (bizForm) { bizForm.logo = ''; render(); } break;
       case 'create-new': {
-        const t = get(S.id), name = (S.newName || '').trim(), fa = get(S.newFather);
-        if (!name || !fa || clash(t, fa)) return;
+        const name = (S.newName || '').trim(), fa = get(S.newFather);
+        if (!name || !fa || sheetClash(fa)) return;
         const nd = createDraft(name, wantG(), fa.id);
+        if (S.kind === 'reg') {                          // شخص غير مسجّل نهائياً: يصبح هو صاحب الصفحات
+          view = { id: nd.id, step: 0, done: null };
+          closeSheet(); scrollTop(); break;
+        }
+        const t = get(S.id);
         if (S.kind === 'mother') setMother(t, { in: nd.id }); else addSpouse(t, { in: nd.id });
         closeSheet(); break;
       }
       case 'save': saveAll(); break;
       case 'checkin': toggleCheckin(); break;
       case 'photo': { const r = realP(view.id); if (r) openAdminEditModal(r); break; }
-      case 'print': { const r = realP(view.done && view.done.mainId); if (r) printCard(r); break; }
+      case 'print': { const r = realP(view.done && view.done.mainId); if (r) printCard(r); else flash('لحظة… البطاقة تُجهَّز، أعد المحاولة'); break; }
       case 'next-person': view = { id: null, step: 0, done: null }; render(); setTimeout(() => $('rc-search').focus(), 30); break;
     }
   }
   function onInput(e) {
     const t = e.target;
     if (t.dataset && t.dataset.phone) { const d = get(t.dataset.phone); if (d) d.phone = t.value.trim(); return; }
+    if (t.dataset && t.dataset.bizf && bizForm && t.dataset.bizf !== 'logo') { bizForm[t.dataset.bizf] = t.value; bizForm.err = ''; return; }
     if (!S) return;
     if (t.id === 'rw-sq') { S.q = t.value; drawSres(); const g = $('rw-go-new'); if (g && t.value.trim()) g.textContent = `＋ أضف «${t.value.trim().split(/\s+/)[0]}» للشجرة الآن`; }
     else if (t.id === 'rw-nn') { S.newName = t.value; const c = document.querySelector('#rw-sheet [data-rw="create-new"]'); if (c) c.disabled = !t.value.trim(); }
     else if (t.id === 'rw-fq') { S.fq = t.value; $('rw-fres').innerHTML = fatherRes(); }
+    else if (t.id === 'rw-fn') { S.fname = t.value; const c = document.querySelector('#rw-sheet [data-rw="create-fa"]'); if (c) c.disabled = !t.value.trim(); }
+    else if (t.id === 'rw-gq') { S.gq = t.value; $('rw-gres').innerHTML = gfRes(); }
   }
   function onKey(e) {
     if (e.key === 'Escape' && S) return closeSheet();
@@ -751,6 +1004,7 @@
         ${p.status === 'death' ? '<span class="rc-item-dead">متوفى</span>' : ''}
         <span class="rc-item-id">${Number(p.displayId)}</span>
       </button>`).join('') : '<div class="rc-noresult">لا يوجد شخص بهذا الرقم أو الاسم</div>';
+    if (!/^\d+$/.test(q.trim())) box.innerHTML += `<button type="button" class="rc-reg" data-reg="1">＋ ${list.length ? 'ليس منهم؟' : 'غير مسجّل؟'} سجّل «${esc(q.trim().split(/\s+/)[0])}» في الشجرة</button>`;
     box.style.display = 'block';
   }
   function select(id, force) {
@@ -763,6 +1017,20 @@
     $('rc-search').value = '';
     render();
     scrollTop();
+  }
+
+  // تسجيل شخص غير موجود في الشجرة نهائياً: الاسم والجنس والأب، ثم نفس الصفحات
+  function startReg(q) {
+    if (view.id != null && !view.done && dirty()
+        && !confirm(`لديك ${changeList().length} تعديل غير محفوظ على ${get(view.id).name}.\nإذا بدأت تسجيلاً جديداً ستُلغى.\n\nالمتابعة؟`)) return;
+    resetDraft();
+    view = { id: null, step: 0, done: null };
+    const parts = String(q || '').trim().split(/\s+/).filter(x => x && x !== 'بن' && x !== 'بنت');
+    if (/^\d+$/.test(parts[0] || '')) parts.length = 0;
+    $('rc-results').style.display = 'none';
+    $('rc-search').value = '';
+    render();
+    openSheet({ kind: 'reg', id: null, g: 'm', step: 'new', newName: parts[0] || '', fq: parts.slice(1).join(' '), newFather: null });
   }
 
   // ------------------------------------------------------------------
@@ -844,16 +1112,29 @@
           if (e.key === 'Enter') { const first = $('rc-results').querySelector('.rc-item'); if (first) { e.preventDefault(); select(first.dataset.id); } }
           if (e.key === 'Escape') $('rc-results').style.display = 'none';
         });
-        $('rc-results').addEventListener('click', e => { const it = e.target.closest('.rc-item'); if (it) select(it.dataset.id); });
+        const nb = $('rc-new'); if (nb) nb.addEventListener('click', () => startReg($('rc-search').value));
+        $('rc-results').addEventListener('click', e => {
+          if (e.target.closest('[data-reg]')) return startReg($('rc-search').value);
+          const it = e.target.closest('.rc-item'); if (it) select(it.dataset.id);
+        });
         document.addEventListener('click', e => { if (!e.target.closest('.rc-search-wrap')) $('rc-results').style.display = 'none'; });
         const panel = $('rc-panel');
         panel.addEventListener('click', onClick);
         panel.addEventListener('input', onInput);
+        panel.addEventListener('change', async e => {
+          const t = e.target;
+          if (!(t.dataset && t.dataset.bizf === 'logo' && t.files && t.files[0] && bizForm)) return;
+          const file = t.files[0];
+          if (file.size > 8 * 1024 * 1024) { bizForm.err = 'الصورة كبيرة جداً (الحد 8 ميجابايت).'; return render(); }
+          try { bizForm.logo = await resizeImageToBase64Admin(file, 320, 0.8); bizForm.err = ''; }
+          catch (err) { bizForm.err = 'تعذّرت قراءة الصورة.'; }
+          render();
+        });
         document.addEventListener('keydown', onKey);
         window.addEventListener('beforeunload', e => { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
       }
       listenAttendance();
-      if (view.id == null && !view.done) setTimeout(() => $('rc-search').focus(), 50);
+      if (view.id == null && !view.done) { if (!S) render(); setTimeout(() => $('rc-search').focus(), 50); }
     },
     // فتح شخص مباشرة (من «جمع البيانات» أو تبويب الحضور)
     open(id) { this.onShow(); select(id); },

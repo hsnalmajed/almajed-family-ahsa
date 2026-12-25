@@ -2002,7 +2002,7 @@ let bizLastWidth = 0;
 
 function bizItemHtml(b, i) {
   return `<button type="button" class="biz-item" data-biz="${i}" title="${escapeHtmlLocal(b.bizName || '')}">
-      <img class="biz-logo" src="${safeImgSrc(b.logoURL)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+      ${safeImgSrc(b.logoURL) ? `<img class="biz-logo" src="${safeImgSrc(b.logoURL)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : `<span class="biz-logo biz-logo-ph" aria-hidden="true">${escapeHtmlLocal((b.bizName || '؟').trim().charAt(0))}</span>`}
       <span class="biz-name">${escapeHtmlLocal(b.bizName || '')}</span>
       ${b.category ? `<span class="biz-cat">${escapeHtmlLocal(b.category)}</span>` : ''}
     </button>`;
@@ -2251,7 +2251,7 @@ function openBizDetails(b) {
     : escapeHtmlLocal(b.ownerRef || '—');
   const body = document.getElementById('biz-details-body');
   body.innerHTML = `
-    <img class="biz-detail-logo" src="${safeImgSrc(b.logoURL)}" alt="${escapeHtmlLocal(b.bizName || '')}" onerror="this.style.visibility='hidden'">
+    ${safeImgSrc(b.logoURL) ? `<img class="biz-detail-logo" src="${safeImgSrc(b.logoURL)}" alt="${escapeHtmlLocal(b.bizName || '')}" onerror="this.style.visibility='hidden'">` : ''}
     <div class="biz-detail-name">${escapeHtmlLocal(b.bizName || '')}</div>
     <div style="margin-top:14px;">
       <div class="biz-detail-row"><span class="biz-detail-label">المجال</span><span>${escapeHtmlLocal(b.category || '—')}</span></div>

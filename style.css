@@ -2903,3 +2903,46 @@ header.site-header p.hdr-tagline { color: var(--muted); font-size: 1rem; font-we
 .dq-verified { margin-top: 12px; display: grid; gap: 6px; font-size: .86rem; color: var(--muted); }
 .dq-verified b { color: var(--text); }
 .dq-bar-v span { background: linear-gradient(90deg, var(--gold-dark), var(--accent)) !important; }
+
+/* ===== الاستقبال: زوجات الأب واختيار الأم، التسجيل الجديد، النشاط التجاري ===== */
+.rw-ok { font-size: .72rem; font-weight: 800; color: var(--primary-dark); background: #e6f0ea; border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+.rw-wives { display: grid; gap: 7px; }
+.rw-wife { display: flex; align-items: center; gap: 6px; border: 1.5px solid var(--border); border-radius: 12px; background: #fff; padding-inline-end: 8px; transition: border-color .12s, background .12s; }
+.rw-wife.on { border-color: var(--primary); background: #f1f7f3; }
+.rw-wife-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: right; font-family: inherit; color: var(--text); background: none; border: 0; padding: 10px 12px; cursor: pointer; }
+.rw-wife-name { flex: 1; min-width: 0; }
+.rw-wife-name b { display: block; color: var(--primary-dark); }
+.rw-wife-name small { display: block; font-size: .76rem; color: var(--muted); }
+.rw-wife-name small i { font-style: normal; color: var(--gold-dark); font-weight: 700; }
+.rw-radio { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #b9c4bd; flex: none; position: relative; }
+.rw-wife.on .rw-radio { border-color: var(--primary); }
+.rw-wife.on .rw-radio::after { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: var(--primary); }
+.rw-wife-tag { font-size: .74rem; font-weight: 800; color: #fff; background: var(--primary); border-radius: 999px; padding: 2px 10px; flex: none; }
+.rw-emptybox { border: 1.5px dashed var(--accent); background: #fdf6e1; border-radius: 12px; padding: 11px 13px; font-size: .9rem; line-height: 1.7; color: var(--text); }
+.rw-addrow { display: flex; gap: 8px; flex-wrap: wrap; }
+.rw-addrow .btn { min-height: 44px; }
+.rw-newreg { border-color: var(--accent); background: #fffdf6; }
+.rw-newic { width: 54px; height: 54px; border-radius: 14px; background: var(--gold-light); display: grid; place-items: center; font-size: 1.6rem; flex: none; }
+.rw-bigid { display: grid; justify-items: center; gap: 2px; border: 2px solid var(--accent); background: #fdf6e1; border-radius: 16px; padding: 12px 22px; margin: 4px auto; }
+.rw-bigid span { font-size: .85rem; color: var(--gold-dark); font-weight: 700; }
+.rw-bigid b { font-size: 2.4rem; line-height: 1.1; color: var(--primary-dark); font-variant-numeric: tabular-nums; }
+.rw-bigid small { color: var(--muted); font-size: .78rem; }
+a.rw-wa { text-decoration: none; text-align: center; }
+.rc-reg { display: block; width: 100%; text-align: right; font-family: inherit; font-weight: 800; color: var(--gold-dark); background: #fdf6e1; border: 0; border-top: 1px dashed var(--accent); padding: 12px 14px; cursor: pointer; }
+.rc-reg:hover { background: var(--gold-light); }
+.rc-reg-btn { margin-top: 12px; }
+.rw-req { color: #c0392b; }
+.rw-link { background: none; border: 0; padding: 0; color: var(--primary); font-weight: 700; text-decoration: underline; cursor: pointer; font-family: inherit; font-size: inherit; }
+.rw-bizform { display: grid; gap: 10px; border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: #fcfbf8; }
+.rw-bizrow { display: flex; align-items: center; gap: 10px; border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; background: #fff; }
+.rw-bizrow img, .rw-bizph { width: 42px; height: 42px; border-radius: 10px; object-fit: contain; border: 1px solid var(--border); flex: none; }
+.rw-bizph { display: grid; place-items: center; background: var(--gold-light); color: var(--gold-dark); font-weight: 800; font-size: 1.1rem; }
+.rw-bizrow > span { flex: 1; min-width: 0; }
+.rw-bizrow small { display: block; color: var(--muted); font-size: .78rem; }
+.rw-logo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rw-logo img { width: 64px; height: 64px; object-fit: contain; border-radius: 12px; border: 1px solid var(--border); background: #fff; }
+.rw-filebtn { cursor: pointer; }
+/* شعار غير متوفر في الموقع: الحرف الأول بدل الصورة */
+.biz-logo-ph { display: grid; place-items: center; font-size: 2.2rem; font-weight: 800; color: var(--gold-dark); background: var(--gold-light) !important; }
+.rc-newbtn { white-space: nowrap; min-height: 46px; border: 1.5px dashed var(--accent) !important; color: var(--gold-dark) !important; background: #fdf6e1 !important; font-weight: 800; }
+.rw-sheet[hidden], .rw-backdrop[hidden] { display: none !important; }
