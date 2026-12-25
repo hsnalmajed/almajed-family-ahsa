@@ -3083,3 +3083,29 @@ a.rw-wa { text-decoration: none; text-align: center; }
   .fg-legend .fg-pill { padding: 1px 3px; --ps: .9em; }
 }
 .fg.is-list .fg-legend { justify-content: center; }
+
+/* ===== مؤشر التحميل ===== */
+.site-loader { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3000; display: flex; align-items: center; gap: 10px;
+  max-width: calc(100vw - 24px); box-sizing: border-box; background: #fff; color: var(--primary-dark); font-weight: 700; font-size: .88rem;
+  border: 1px solid var(--border); border-radius: 999px; padding: 9px 16px 9px 14px; box-shadow: 0 8px 26px rgba(0,0,0,.14); overflow: hidden; transition: opacity .35s, transform .35s; }
+.site-loader.sl-hide { opacity: 0; transform: translate(-50%, -12px); pointer-events: none; }
+.site-loader.sl-err { color: #a33c34; border-color: #e3b7b1; }
+.site-loader.sl-err .sl-spin, .site-loader.sl-err .sl-bar { display: none; }
+.sl-retry { font: inherit; font-size: .82rem; font-weight: 800; border: 0; border-radius: 999px; padding: 4px 12px; margin-inline-start: 6px; background: var(--primary); color: #fff; cursor: pointer; }
+.sl-spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--gold-light); border-top-color: var(--accent); animation: slSpin .8s linear infinite; flex: none; display: inline-block; }
+.sl-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(207,154,46,.15); overflow: hidden; }
+.sl-bar i { position: absolute; top: 0; bottom: 0; width: 35%; background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: slBar 1.3s ease-in-out infinite; }
+@keyframes slSpin { to { transform: rotate(360deg); } }
+@keyframes slBar { from { left: -35%; } to { left: 100%; } }
+/* هياكل مؤقتة لامعة مكان الأرقام والأقسام */
+body.is-loading .stat-card .num { color: transparent; border-radius: 8px; width: 56px; margin-inline: auto; background: linear-gradient(90deg, #eee8da 25%, #f8f4ea 50%, #eee8da 75%); background-size: 200% 100%; animation: skShine 1.2s linear infinite; }
+@keyframes skShine { from { background-position: 200% 0; } to { background-position: 0 0; } }
+.sk-tree { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 46px 12px; color: var(--muted); font-weight: 700; }
+.sk-bubbles { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 30px 10px; }
+.sk-bubbles i { width: var(--s); height: var(--s); border-radius: 50%; background: linear-gradient(90deg, #efe7d4 25%, #fbf6ea 50%, #efe7d4 75%); background-size: 200% 100%; animation: skShine 1.2s linear infinite; }
+.sk-bubbles i.core { background: #fff; box-shadow: 0 0 0 6px rgba(251,234,176,.7); animation: none; }
+.sk-row { display: flex; gap: 12px; justify-content: center; padding: 6px 0; }
+.sk-card { width: 130px; height: 150px; border-radius: 12px; background: linear-gradient(90deg, #f1ece0 25%, #faf7f0 50%, #f1ece0 75%); background-size: 200% 100%; animation: skShine 1.2s linear infinite; }
+@media (max-width: 600px) { .sk-card { width: 100px; height: 130px; } .sk-bubbles i { width: calc(var(--s) * .7); height: calc(var(--s) * .7); } .site-loader { font-size: .8rem; } }
+@media (prefers-reduced-motion: reduce) { .sl-spin, .sl-bar i, .sk-bubbles i, .sk-card, body.is-loading .stat-card .num { animation: none; } }
+.sl-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

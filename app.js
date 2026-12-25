@@ -30,7 +30,32 @@ const RELATION_TO_GENDER = {
 // ---------------------------------------------------------------------
 // تحميل البيانات (تحديث مباشر Realtime)
 // ---------------------------------------------------------------------
+// مؤشر التحميل: رسائل تتغير مع طول الانتظار، ويختفي عند وصول أول دفعة من البيانات
+const siteLoader = {
+  timers: [],
+  start() {
+    const t = document.getElementById('sl-t');
+    if (!t) return;
+    this.timers.push(setTimeout(() => { t.textContent = 'لحظات… نتحقق من أمان الاتصال'; }, 3500));
+    this.timers.push(setTimeout(() => { t.textContent = 'الاتصال أبطأ من المعتاد — ما زلنا نحمّل البيانات…'; }, 12000));
+  },
+  done() {
+    this.timers.forEach(clearTimeout); this.timers = [];
+    document.body.classList.remove('is-loading');
+    const el = document.getElementById('site-loader');
+    if (el) { el.classList.add('sl-hide'); setTimeout(() => el.remove(), 450); }
+  },
+  fail() {
+    this.timers.forEach(clearTimeout); this.timers = [];
+    const el = document.getElementById('site-loader'), t = document.getElementById('sl-t');
+    if (!el || !t) return;
+    el.classList.add('sl-err');
+    t.innerHTML = 'تعذّر تحميل البيانات — تحقق من الاتصال <button type="button" class="sl-retry" onclick="location.reload()">إعادة المحاولة</button>';
+  }
+};
+
 function listenToPersons() {
+  siteLoader.start();
   db.collection('persons').orderBy('displayId').onSnapshot(snapshot => {
     allPersons = [];
     personsByDisplayId = {};
@@ -41,9 +66,11 @@ function listenToPersons() {
     });
     renderStats();
     renderTree();
+    siteLoader.done();
     if (!urlPersonOpened) { urlPersonOpened = true; openPersonFromUrl(); }
   }, err => {
     console.error(err);
+    siteLoader.fail();
     showToast('تعذر تحميل بيانات الشجرة. تحقق من إعدادات Firebase.', true);
   });
 }
