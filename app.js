@@ -256,14 +256,15 @@ function drawFamilyList() {
     return;
   }
   const max = fgFamilies[0].count || 1;
+  // شكل «الأكثر ارتباطاً»: ترتيب | اسم | شريط مقسوم (وردي = عائلة الزوجة، أزرق = عائلة الزوج) بالأرقام داخله | المجموع
   box.innerHTML = fgFamilies.map((f, i) => {
-    const w = (f.count / max) * 100;
+    const w = Math.max(22, (f.count / max) * 100);
     const label = `عائلة ${f.name}: ${f.count} ${f.count === 1 ? 'رابط' : 'روابط'} — ${fgSplitText(f)}`;
-    return `<button type="button" class="fl-row" data-fam="${escapeHtmlLocal(f.key)}" title="${escapeHtmlLocal(label)}" aria-label="${escapeHtmlLocal(label)}">
-        <span class="fl-rank${i < 3 ? ' top' : ''}">${i + 1}</span>
-        <span class="fl-name"><b>${escapeHtmlLocal(f.name)}</b>
-          <span class="fl-split">${f.husbands ? `<span class="fg-pill fh">${FG_ICON_H}${f.husbands}</span>` : ''}${f.wives ? `<span class="fg-pill fw">${FG_ICON_W}${f.wives}</span>` : ''}</span></span>
-        <span class="fl-track"><span class="fl-bar" style="width:${Math.max(6, w).toFixed(1)}%">${f.wives ? `<span class="fl-w" style="flex:${f.wives}"></span>` : ''}${f.husbands ? `<span class="fl-h" style="flex:${f.husbands}"></span>` : ''}</span></span>
+    const seg = (cls, n, icon) => n ? `<span class="fl-seg ${cls}" style="flex:${n}">${icon}<b>${n}</b></span>` : '';
+    return `<button type="button" class="fl-row${i < 3 ? ' top' : ''}" data-fam="${escapeHtmlLocal(f.key)}" title="${escapeHtmlLocal(label)}" aria-label="${escapeHtmlLocal(label)}">
+        <span class="fl-rank"><i>${i + 1}</i></span>
+        <span class="fl-name">${escapeHtmlLocal(f.name)}</span>
+        <span class="fl-track"><span class="fl-bar" style="width:${w.toFixed(1)}%">${seg('w', f.wives, FG_ICON_W)}${seg('h', f.husbands, FG_ICON_H)}</span></span>
         <span class="fl-total">${f.count}</span>
       </button>`;
   }).join('');
