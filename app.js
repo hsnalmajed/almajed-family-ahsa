@@ -173,6 +173,7 @@ function closeFamilyMembersModal() {
 const FG_ICON_W = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5.5"/><path d="M12 14.5V22M8.5 18.5h7"/></svg>';
 const FG_ICON_H = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="14" r="5.5"/><path d="M14 10l6-6M15 4h5v5"/></svg>';
 let fgFamilies = [], fgLastW = 0, fgResizeT = null, fgWired = false;
+let fgView = (() => { try { return localStorage.getItem('fgView') === 'list' ? 'list' : 'galaxy'; } catch (e) { return 'galaxy'; } })();
 
 function renderRelatedFamilies() {
   const stats = new Map();
@@ -197,7 +198,62 @@ function renderRelatedFamilies() {
   if (c) c.textContent = fgFamilies.length;
   if (l) l.textContent = fgFamilies.reduce((n, f) => n + f.count, 0);
   wireFamilyGalaxy();
-  drawFamilyGalaxy();
+  applyFgView();
+}
+
+// «شبكة» أو «قائمة» — يُحفظ اختيار الزائر في متصفحه
+function applyFgView() {
+  const stage = document.getElementById('fg-stage'), list = document.getElementById('fg-list');
+  const card = document.getElementById('families-card');
+  if (!stage || !list) return;
+  document.querySelectorAll('[data-fg-view]').forEach(b => {
+    const on = b.dataset.fgView === fgView;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+  });
+  if (card) card.classList.toggle('is-list', fgView === 'list');
+  stage.hidden = fgView === 'list';
+  list.hidden = fgView !== 'list';
+  const sub = document.getElementById('fg-sub'), more = document.getElementById('fg-more');
+  if (sub) sub.textContent = fgView === 'list'
+    ? 'مرتّبة بعدد روابط المصاهرة — اضغط على أي عائلة لمعرفة أفرادنا المرتبطين بها'
+    : 'حجم الدائرة = عدد روابط المصاهرة — اضغط على أي عائلة لمعرفة أفرادنا المرتبطين بها';
+  if (more) {
+    more.hidden = fgView !== 'list' || fgFamilies.length <= 5;
+    more.textContent = `↓ مرّر داخل القائمة لرؤية بقية العوائل (${fgFamilies.length} عائلة)`;
+  }
+  if (fgView === 'list') drawFamilyList(); else drawFamilyGalaxy();
+}
+
+// القائمة: شريط لكل عائلة مقسوم (وردي: عائلة الزوجة، أزرق: عائلة الزوج) + العدد
+function drawFamilyList() {
+  const box = document.getElementById('fg-list');
+  if (!box) return;
+  if (!fgFamilies.length) {
+    box.innerHTML = '<div class="families-empty">لم تُسجَّل أي عائلة بعد.</div>';
+    return;
+  }
+  const max = fgFamilies[0].count || 1;
+  box.innerHTML = fgFamilies.map((f, i) => {
+    const w = (f.count / max) * 100;
+    const label = `عائلة ${f.name}: ${f.count} ${f.count === 1 ? 'رابط' : 'روابط'} — ${fgSplitText(f)}`;
+    return `<button type="button" class="fl-row" data-fam="${escapeHtmlLocal(f.key)}" title="${escapeHtmlLocal(label)}" aria-label="${escapeHtmlLocal(label)}">
+        <span class="fl-rank${i < 3 ? ' top' : ''}">${i + 1}</span>
+        <span class="fl-name"><b>${escapeHtmlLocal(f.name)}</b>
+          <span class="fl-split">${f.wives ? `<span class="fg-pill fw">${FG_ICON_W}${f.wives}</span>` : ''}${f.husbands ? `<span class="fg-pill fh">${FG_ICON_H}${f.husbands}</span>` : ''}</span></span>
+        <span class="fl-track"><span class="fl-bar" style="width:${Math.max(6, w).toFixed(1)}%">${f.wives ? `<span class="fl-w" style="flex:${f.wives}"></span>` : ''}${f.husbands ? `<span class="fl-h" style="flex:${f.husbands}"></span>` : ''}</span></span>
+        <span class="fl-total">${f.count}</span>
+      </button>`;
+  }).join('');
+}
+
+// يصغّر خط الاسم حتى يظهر كاملاً داخل الدائرة (بعد الرسم، بقياس فعلي)
+function fitFamilyNames() {
+  document.querySelectorAll('#fg-stage .fg-b').forEach(b => {
+    const n = b.querySelector('.fg-n'); if (!n) return;
+    const avail = b.clientWidth * 0.84;
+    let fs = parseFloat(getComputedStyle(n).fontSize), guard = 0;
+    while (n.scrollWidth > avail && fs > 8 && guard++ < 30) { fs -= 0.5; n.style.fontSize = fs + 'px'; }
+  });
 }
 
 // يقسم الاسم متعدد الكلمات على سطرين متوازنين
@@ -222,7 +278,28 @@ function wireFamilyGalaxy() {
   const stage = document.getElementById('fg-stage');
   if (!stage) return;
   fgWired = true;
+  document.querySelectorAll('[data-fg-view]').forEach(b => b.addEventListener('click', () => {
+    fgView = b.dataset.fgView;
+    try { localStorage.setItem('fgView', fgView); } catch (e) { /* التخزين غير متاح */ }
+    applyFgView();
+  }));
+  const list = document.getElementById('fg-list');
+  if (list) list.addEventListener('click', e => {
+    const b = e.target.closest('[data-fam]');
+    if (!b) return;
+    const f = fgFamilies.find(x => x.key === b.dataset.fam);
+    if (f) openFamilyMembersModal(f.name, f.key);
+  });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (fgView === 'galaxy') fitFamilyNames(); });
   stage.addEventListener('click', e => {
+    if (e.target.closest('[data-fg-more]')) {
+      fgView = 'list';
+      try { localStorage.setItem('fgView', fgView); } catch (err) { /* التخزين غير متاح */ }
+      applyFgView();
+      const card = document.getElementById('families-card');
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     const b = e.target.closest('[data-fam]');
     if (!b) return;
     const f = fgFamilies.find(x => x.key === b.dataset.fam);
@@ -230,7 +307,7 @@ function wireFamilyGalaxy() {
   });
   window.addEventListener('resize', () => {
     clearTimeout(fgResizeT);
-    fgResizeT = setTimeout(() => { if (stage.clientWidth !== fgLastW) drawFamilyGalaxy(); }, 180);
+    fgResizeT = setTimeout(() => { if (fgView === 'galaxy' && stage.clientWidth !== fgLastW) drawFamilyGalaxy(); }, 180);
   });
 }
 
@@ -246,38 +323,56 @@ function drawFamilyGalaxy() {
     stage.innerHTML = '<div class="families-empty">لم تُسجَّل أي عائلة بعد — تُضاف تلقائياً عند تحديد «متزوج/متزوجة» وكتابة اسم عائلة الزوج أو الزوجة.</div>';
     return;
   }
+  // من كبّر الخط في متصفحه: نكبّر الدوائر معه (ونعرض عدداً أقل) بدل أن تضيق الكتابة
+  const rootFs = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  let mult = Math.min(1.6, Math.max(1, rootFs / 16));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    renderFamilyGalaxy(stage, W, mult);
+    const need = fgOverflowRatio(stage);
+    if (need <= 1.04) break;
+    mult = Math.min(2, mult * Math.min(1.45, need));
+  }
+  fitFamilyNames();
+}
+
+// الشبكة تعرض «الأكثر ارتباطاً» فقط بعدد يناسب الشاشة، والباقي في دائرة «+ عرض الكل» (تفتح القائمة)
+// فتبقى مرتبة ومقروءة مهما زاد عدد العوائل (٥٠ أو أكثر).
+function renderFamilyGalaxy(stage, W, mult) {
   const mobile = W < 620;
+  const baseK = W < 320 ? 9 : W < 420 ? 12 : mobile ? 13 : W < 1000 ? 16 : 24;
+  const K = Math.max(5, Math.round(baseK / (mult * mult)));
+  const shown = fgFamilies.length > K + 1 ? fgFamilies.slice(0, K) : fgFamilies.slice();
+  const rest = fgFamilies.length - shown.length;
   const max = fgFamilies[0].count || 1;
-  const rMin = mobile ? 35 : 44, rMax = mobile ? 62 : 88, core = mobile ? 48 : 66, gap = mobile ? 3 : 5;
-  // يبني التعبئة لنسبة عرض/ارتفاع معيّنة
+  const rMin = (mobile ? 37 : 43) * mult, rMax = (mobile ? 60 : 80) * mult, core = (mobile ? 46 : 64) * Math.min(mult, 1.25), gap = mobile ? 3 : 5;
+  const items = shown.map((f, i) => ({ f, i, r: rMin + (rMax - rMin) * Math.sqrt(f.count / max) }));
+  if (rest > 0) items.push({ more: rest, r: rMin * 1.08 });
   const pack = ax => {
     const placed = [{ x: 0, y: 0, r: core + 6, core: true }];
-    fgFamilies.forEach((f, i) => {
-      const r = rMin + (rMax - rMin) * Math.sqrt(f.count / max);
+    items.forEach(it => {
       let best = null;
       for (const p of placed) {
         for (let a = 0; a < 360; a += 6) {
-          const t = a * Math.PI / 180, d = p.r + r + gap;
+          const t = a * Math.PI / 180, d = p.r + it.r + gap;
           const x = p.x + Math.cos(t) * d, y = p.y + Math.sin(t) * d;
-          if (placed.some(q => Math.hypot(q.x - x, q.y - y) < q.r + r + gap - 0.5)) continue;
-          const s = Math.hypot(x / ax, y);
+          if (placed.some(q => Math.hypot(q.x - x, q.y - y) < q.r + it.r + gap - 0.5)) continue;
+          // دائرة «عرض الكل» تُدفع للأطراف السفلية
+          const s = Math.hypot(x / ax, y) + (it.more ? 2000 - Math.abs(x) * (mobile ? 0 : 2) - y * (mobile ? 3 : 1) : 0);
           if (!best || s < best.s) best = { x, y, s };
         }
       }
-      placed.push({ x: best.x, y: best.y, r, f, i });
+      placed.push({ ...it, x: best.x, y: best.y });
     });
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     placed.forEach(p => { x0 = Math.min(x0, p.x - p.r); x1 = Math.max(x1, p.x + p.r); y0 = Math.min(y0, p.y - p.r); y1 = Math.max(y1, p.y + p.r); });
     return { placed, x0, x1, y0, y1 };
   };
-  // الكمبيوتر: شكل بيضوي عريض. الجوال: يطول للأسفل بدل أن تصغر الدوائر (حتى تبقى الأسماء مقروءة)
-  let L;
-  if (!mobile) L = pack(Math.min(2.6, Math.max(1.4, W / 460)));
-  else {
-    for (const ax of [1, 0.85, 0.72, 0.62, 0.54, 0.47, 0.4, 0.34]) {
-      L = pack(ax);
-      if ((W - 6) / (L.x1 - L.x0) >= 0.86) break;
-    }
+  // نختار نسبة العرض/الارتفاع التي تملأ عرض الشاشة دون تصغير الدوائر
+  const target = mobile ? 1 : Math.min(2.6, Math.max(1.3, W / 470));
+  let L = null;
+  for (const ax of [target, target * 0.85, target * 0.72, target * 0.62, target * 0.53, target * 0.45]) {
+    L = pack(ax);
+    if ((W - 6) / (L.x1 - L.x0) >= 0.95) break;
   }
   const { placed, x0, x1, y0, y1 } = L;
   const k = Math.min(1.05, (W - 6) / (x1 - x0));
@@ -285,22 +380,41 @@ function drawFamilyGalaxy() {
   const cx = W / 2 - ((x0 + x1) / 2) * k, cy = 5 - y0 * k;
   stage.innerHTML = placed.map(p => {
     const X = (cx + p.x * k).toFixed(1), Y = (cy + p.y * k).toFixed(1), D = p.r * 2 * k;
+    const pos = `left:${X}px;top:${Y}px;width:${D.toFixed(1)}px;height:${D.toFixed(1)}px`;
     if (p.core) {
       const cd = (core * 2 * k).toFixed(1);
       return `<div class="fg-core" style="left:${X}px;top:${Y}px;width:${cd}px;height:${cd}px"><img src="logo-header.webp?v=1" alt="عائلة الماجد"></div>`;
+    }
+    if (p.more) {
+      const fs = Math.max(11, D / 6.6);
+      return `<button type="button" class="fg-b fg-more-b" data-fg-more="1" style="${pos};--fs:${fs.toFixed(1)}px" aria-label="عرض كل العوائل في قائمة (${fgFamilies.length})">
+          <span class="fg-in"><span class="fg-c">+${p.more}</span><span class="fg-n">عائلة أخرى</span><span class="fg-go">عرض الكل ‹</span></span></button>`;
     }
     const f = p.f, tier = p.i === 0 ? 't1' : p.i < 4 ? 't2' : p.i < 10 ? 't3' : 't4';
     // الأسماء الطويلة (مثل «سادة الصالح السلمان») تُقسم على سطرين ويصغر الخط ليتسع داخل الدائرة
     const lines = fgNameLines(f.name);
     const longest = Math.max(...lines.map(x => x.length));
-    const fs = Math.max(9.5, Math.min(18, D / 6.4, (D * (lines.length > 1 ? 0.74 : 0.8)) / (longest * 0.56)));
-    const ps = Math.max(9.5, Math.min(13, D / 9.5));
+    const fs = Math.max(9.5, Math.min(18 * mult, D / 6.4, (D * (lines.length > 1 ? 0.74 : 0.8)) / (longest * 0.56)));
+    const ps = Math.max(9.5, Math.min(13 * mult, D / 9.5));
     const pills = [f.wives ? `<span class="fg-pill fw">${FG_ICON_W}${f.wives}</span>` : '', f.husbands ? `<span class="fg-pill fh">${FG_ICON_H}${f.husbands}</span>` : ''].join('');
     const label = `عائلة ${f.name}: ${f.count} ${f.count === 1 ? 'رابط' : 'روابط'} — ${fgSplitText(f)}`;
-    return `<button type="button" class="fg-b ${tier}" data-fam="${escapeHtmlLocal(f.key)}" style="left:${X}px;top:${Y}px;width:${D.toFixed(1)}px;height:${D.toFixed(1)}px;--fs:${fs.toFixed(1)}px;--ps:${ps.toFixed(1)}px" title="${escapeHtmlLocal(label)}" aria-label="${escapeHtmlLocal(label)}">
+    return `<button type="button" class="fg-b ${tier}" data-fam="${escapeHtmlLocal(f.key)}" style="${pos};--fs:${fs.toFixed(1)}px;--ps:${ps.toFixed(1)}px" title="${escapeHtmlLocal(label)}" aria-label="${escapeHtmlLocal(label)}">
         <span class="fg-in"><span class="fg-n">${lines.map(escapeHtmlLocal).join('<br>')}</span><span class="fg-c">${f.count}</span><span class="fg-ps">${pills}</span></span>
       </button>`;
   }).join('');
+}
+
+// هل يخرج المحتوى (الاسم + العدد + الأيقونات) عن الدائرة؟ يُرجع النسبة المطلوبة للتكبير
+function fgOverflowRatio(stage) {
+  let need = 1;
+  stage.querySelectorAll('.fg-b').forEach(b => {
+    const inn = b.querySelector('.fg-in'); if (!inn) return;
+    const pills = b.querySelector('.fg-ps');
+    const w = Math.max(pills ? pills.scrollWidth : 0, 0), h = inn.scrollHeight;
+    const D = b.clientWidth;
+    need = Math.max(need, Math.hypot(w, h) / (D * 0.98));
+  });
+  return need;
 }
 
 // ---------------------------------------------------------------------

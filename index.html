@@ -19,7 +19,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="عائلة الماجد">
 
-<link rel="stylesheet" href="style.css?v=142">
+<link rel="stylesheet" href="style.css?v=143">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
 </head>
@@ -122,7 +122,7 @@
           <span class="fg-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="3.2"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg></span>
           <div>
             <h3>العوائل المنتسبة لعائلة الماجد</h3>
-            <p>حجم الدائرة = عدد روابط المصاهرة — اضغط على أي عائلة لمعرفة أفرادنا المرتبطين بها</p>
+            <p id="fg-sub">حجم الدائرة = عدد روابط المصاهرة — اضغط على أي عائلة لمعرفة أفرادنا المرتبطين بها</p>
           </div>
         </div>
         <div class="fg-stats">
@@ -130,11 +130,17 @@
           <div class="fg-stat"><b id="fg-links">0</b><span>رابط مصاهرة</span></div>
         </div>
       </div>
+      <div class="fg-view" role="group" aria-label="طريقة العرض">
+        <button type="button" class="on" data-fg-view="galaxy" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="5" cy="6" r="2.2"/><circle cx="19" cy="7" r="2.6"/><circle cx="6" cy="18" r="2.6"/><circle cx="18" cy="18" r="2"/></svg>شبكة</button>
+        <button type="button" data-fg-view="list" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 12h16M4 18h7"/></svg>قائمة</button>
+      </div>
       <div class="fg-stage" id="fg-stage"></div>
+      <div class="fg-list" id="fg-list" hidden></div>
+      <p class="fg-more" id="fg-more" hidden></p>
       <div class="fg-legend">
-        <span class="fg-lg"><i class="fg-dot d1"></i>الأكثر ارتباطاً</span>
-        <span class="fg-lg"><i class="fg-dot d2"></i>ارتباط قوي</span>
-        <span class="fg-lg"><i class="fg-dot d3"></i>ارتباط متوسط</span>
+        <span class="fg-lg fg-only-galaxy"><i class="fg-dot d1"></i>الأكثر ارتباطاً</span>
+        <span class="fg-lg fg-only-galaxy"><i class="fg-dot d2"></i>ارتباط قوي</span>
+        <span class="fg-lg fg-only-galaxy"><i class="fg-dot d3"></i>ارتباط متوسط</span>
         <span class="fg-lg"><span class="fg-pill fw"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5.5"/><path d="M12 14.5V22M8.5 18.5h7"/></svg></span>عائلة الزوجة</span>
         <span class="fg-lg"><span class="fg-pill fh"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="14" r="5.5"/><path d="M14 10l6-6M15 4h5v5"/></svg></span>عائلة الزوج</span>
       </div>
@@ -528,7 +534,7 @@
 <script src="bizextras.js?v=2"></script>
 <script src="bizblocks.js?v=1"></script>
 <script src="relationship.js?v=7"></script>
-<script src="app.js?v=95"></script>
+<script src="app.js?v=96"></script>
 
 <!-- زر تثبيت التطبيق -->
 <script>
