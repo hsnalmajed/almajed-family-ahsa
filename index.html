@@ -19,7 +19,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="عائلة الماجد">
 
-<link rel="stylesheet" href="style.css?v=143">
+<link rel="stylesheet" href="style.css?v=144">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
 </head>
@@ -135,8 +135,10 @@
         <button type="button" data-fg-view="list" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 12h16M4 18h7"/></svg>قائمة</button>
       </div>
       <div class="fg-stage" id="fg-stage"></div>
-      <div class="fg-list" id="fg-list" hidden></div>
-      <p class="fg-more" id="fg-more" hidden></p>
+      <div class="fl-wrap" id="fl-wrap" hidden>
+        <div class="fg-list" id="fg-list"></div>
+        <button type="button" class="fl-down" id="fl-down" hidden><span class="fl-down-ic" aria-hidden="true">⌄</span><span id="fl-down-t"></span></button>
+      </div>
       <div class="fg-legend">
         <span class="fg-lg fg-only-galaxy"><i class="fg-dot d1"></i>الأكثر ارتباطاً</span>
         <span class="fg-lg fg-only-galaxy"><i class="fg-dot d2"></i>ارتباط قوي</span>
@@ -534,7 +536,7 @@
 <script src="bizextras.js?v=2"></script>
 <script src="bizblocks.js?v=1"></script>
 <script src="relationship.js?v=7"></script>
-<script src="app.js?v=96"></script>
+<script src="app.js?v=97"></script>
 
 <!-- زر تثبيت التطبيق -->
 <script>

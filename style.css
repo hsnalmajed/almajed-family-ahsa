@@ -2993,7 +2993,7 @@ a.rw-wa { text-decoration: none; text-align: center; }
 .fg-in { display: grid; justify-items: center; gap: 1px; padding: 0 4px; }
 .fg-n { font-weight: 800; font-size: var(--fs); line-height: 1.12; white-space: nowrap; }
 .fg-c { font-weight: 800; font-size: calc(var(--fs) * .95); line-height: 1.1; font-variant-numeric: tabular-nums; }
-.fg-ps { display: flex; gap: 3px; justify-content: center; margin-top: 2px; }
+.fg-ps { display: flex; gap: 3px; justify-content: center; margin-bottom: 2px; }
 .fg-pill { display: inline-flex; align-items: center; gap: 1px; font-size: var(--ps, .72rem); font-weight: 800; line-height: 1; padding: 2px 5px 2px 4px; border-radius: 999px;
   background: rgba(255,255,255,.92); box-shadow: 0 1px 2px rgba(0,0,0,.08); font-variant-numeric: tabular-nums; }
 .fg-pill svg { width: 1.15em; height: 1.15em; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -3030,8 +3030,10 @@ a.rw-wa { text-decoration: none; text-align: center; }
 .fg-view button.on { background: var(--primary); color: #fff; box-shadow: 0 2px 6px rgba(23,89,57,.25); }
 .fg.is-list .fg-only-galaxy { display: none; }
 /* القائمة: يظهر ٥ عوائل تقريباً، والباقي بالتمرير داخل الصندوق */
-.fg-list { position: relative; z-index: 1; margin: 12px 14px 4px; display: grid; gap: 7px; max-height: 22.2em; overflow-y: auto; padding: 2px 4px 2px 6px; overscroll-behavior: contain; }
+.fg-list { position: relative; z-index: 1; margin: 0; display: grid; gap: 7px; max-height: 25.4em; overflow-y: auto; padding: 2px 4px 2px 6px; overscroll-behavior: contain; }
 .fg-list[hidden] { display: none; }
+.fl-wrap { position: relative; z-index: 1; margin: 12px 14px 4px; }
+.fl-wrap[hidden] { display: none; }
 .fg-list::-webkit-scrollbar { width: 8px; }
 .fg-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
 .fg-list::-webkit-scrollbar-thumb:hover { background: var(--accent); }
@@ -3051,13 +3053,22 @@ a.rw-wa { text-decoration: none; text-align: center; }
 .fl-h { background: linear-gradient(90deg, #4c97ec, #1d6fd1); }
 .fl-total { font-weight: 800; font-size: 1.05rem; color: var(--primary-dark); text-align: center; font-variant-numeric: tabular-nums; }
 @media (max-width: 620px) {
-  .fg-list { margin: 10px 8px 2px; max-height: 21.6em; }
+  .fl-wrap { margin: 10px 8px 2px; }
+  .fg-list { max-height: 24.6em; }
   .fl-row { grid-template-columns: 24px minmax(0, 1fr) 78px 30px; gap: 8px; padding: 8px; }
   .fl-name b { font-size: .88rem; }
 }
-.fg-more { position: relative; z-index: 1; margin: 6px 0 0; text-align: center; font-size: .76rem; color: var(--gold-dark); font-weight: 700; }
-.fg-more[hidden] { display: none; }
-.fg-more-b { background: repeating-linear-gradient(135deg, #fffaf0 0 8px, #fdf3dc 8px 16px); color: var(--gold-dark); box-shadow: inset 0 0 0 2px var(--accent), 0 4px 12px rgba(138,92,20,.15); }
-.fg-more-b .fg-c { font-size: calc(var(--fs) * 1.35); }
-.fg-more-b .fg-n { font-size: calc(var(--fs) * .85); }
 .fg-go { font-size: calc(var(--fs) * .8); font-weight: 800; color: #fff; background: var(--accent); border-radius: 999px; padding: 2px 9px; margin-top: 3px; }
+/* القائمة: تلاشٍ أسفلها + زر واضح «اسحب للأسفل» بعدد العوائل المتبقية */
+.fl-wrap::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 64px; border-radius: 0 0 14px 14px; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(251,246,234,0), rgba(251,246,234,.96)); transition: opacity .2s; }
+.fl-wrap.at-end::after { opacity: 0; }
+.fl-down { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 3; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  font: inherit; font-size: .8rem; font-weight: 800; color: #fff; background: var(--primary); border: 0; border-radius: 999px; padding: 7px 14px 7px 16px;
+  box-shadow: 0 6px 16px rgba(23,89,57,.32); cursor: pointer; }
+.fl-down[hidden] { display: none; }
+.fl-down-ic { font-size: 1.1rem; line-height: .6; display: inline-block; animation: flBounce 1.4s ease-in-out infinite; }
+@keyframes flBounce { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .fl-down-ic { animation: none; } }
+.fg-list { scrollbar-width: thin; scrollbar-color: var(--accent) transparent; padding-bottom: 54px; }
+.fl-name .fl-split { order: -1; }
