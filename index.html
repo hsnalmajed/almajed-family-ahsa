@@ -19,7 +19,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="عائلة الماجد">
 
-<link rel="stylesheet" href="style.css?v=141">
+<link rel="stylesheet" href="style.css?v=142">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
 </head>
@@ -115,32 +115,29 @@
       <div class="biz-grid" id="biz-grid"></div>
     </div>
 
-    <div class="families-row">
-
-      <div class="families-card" id="families-card">
-        <div class="families-head">
-          <span class="stat-icon families"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="3.2"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg></span>
+    <!-- العوائل المنتسبة: «مجرّة» حول شعار العائلة — حجم الدائرة = عدد روابط المصاهرة -->
+    <div class="fg" id="families-card">
+      <div class="fg-head">
+        <div class="fg-title">
+          <span class="fg-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="3.2"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg></span>
           <div>
-            <div class="families-title">العوائل المنتسبون معهم</div>
-            <div class="families-sub">قائمة عوائل الأزواج والزوجات بدون تكرار</div>
+            <h3>العوائل المنتسبة لعائلة الماجد</h3>
+            <p>حجم الدائرة = عدد روابط المصاهرة — اضغط على أي عائلة لمعرفة أفرادنا المرتبطين بها</p>
           </div>
         </div>
-        <p class="families-hint">👆 اضغط على اسم أي عائلة لمعرفة أفراد عائلتنا المرتبطين بها</p>
-        <div class="families-chips" id="families-chips"></div>
-      </div>
-
-      <div class="families-card" id="families-chart-card">
-        <div class="families-head">
-          <span class="stat-icon families"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15v3"/><path d="M12 10v8"/><path d="M17 6v12"/></svg></span>
-          <div>
-            <div class="families-title">الأكثر ارتباطاً بالعائلة</div>
-            <div class="families-sub">عدد الروابط لكل عائلة — مرّر للأسفل لرؤية البقية</div>
-          </div>
+        <div class="fg-stats">
+          <div class="fg-stat"><b id="fg-count">0</b><span>عائلة</span></div>
+          <div class="fg-stat"><b id="fg-links">0</b><span>رابط مصاهرة</span></div>
         </div>
-        <p class="families-hint">👆 اضغط على اسم أي عائلة لمعرفة أفراد عائلتنا المرتبطين بها</p>
-        <div class="families-bars" id="families-bars"></div>
       </div>
-
+      <div class="fg-stage" id="fg-stage"></div>
+      <div class="fg-legend">
+        <span class="fg-lg"><i class="fg-dot d1"></i>الأكثر ارتباطاً</span>
+        <span class="fg-lg"><i class="fg-dot d2"></i>ارتباط قوي</span>
+        <span class="fg-lg"><i class="fg-dot d3"></i>ارتباط متوسط</span>
+        <span class="fg-lg"><span class="fg-pill fw"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5.5"/><path d="M12 14.5V22M8.5 18.5h7"/></svg></span>عائلة الزوجة</span>
+        <span class="fg-lg"><span class="fg-pill fh"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="14" r="5.5"/><path d="M14 10l6-6M15 4h5v5"/></svg></span>عائلة الزوج</span>
+      </div>
     </div>
   </section>
 
@@ -531,7 +528,7 @@
 <script src="bizextras.js?v=2"></script>
 <script src="bizblocks.js?v=1"></script>
 <script src="relationship.js?v=7"></script>
-<script src="app.js?v=93"></script>
+<script src="app.js?v=94"></script>
 
 <!-- زر تثبيت التطبيق -->
 <script>

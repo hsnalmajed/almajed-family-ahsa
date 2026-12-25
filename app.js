@@ -167,9 +167,14 @@ function closeFamilyMembersModal() {
   document.getElementById('family-members-modal').classList.remove('open');
 }
 
-// عوائل الأزواج والزوجات: رسم بياني بعدد الروابط لكل عائلة
+// العوائل المنتسبة: «مجرّة» دوائر حول شعار العائلة.
+// لكل عائلة: عدد الروابط، ومنها كم مرة هي «عائلة الزوجة» (رجالنا تزوّجوا منهم)
+// وكم مرة هي «عائلة الزوج» (نساؤنا تزوّجن منهم).
+const FG_ICON_W = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5.5"/><path d="M12 14.5V22M8.5 18.5h7"/></svg>';
+const FG_ICON_H = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="14" r="5.5"/><path d="M14 10l6-6M15 4h5v5"/></svg>';
+let fgFamilies = [], fgLastW = 0, fgResizeT = null, fgWired = false;
+
 function renderRelatedFamilies() {
-  // المفتاح الموحّد -> { name: أول رسم للاسم, count: عدد الروابط }
   const stats = new Map();
   allPersons.forEach(p => {
     personFamilies(p).forEach(v => {
@@ -177,88 +182,109 @@ function renderRelatedFamilies() {
       if (!raw) return;
       const key = familyKey(raw);
       if (!key || OWN_FAMILY_KEYS.has(key)) return; // نتجاهل عائلة الماجد نفسها
-      if (!stats.has(key)) stats.set(key, { name: raw, count: 0, key });
-      stats.get(key).count += 1;
+      if (!stats.has(key)) stats.set(key, { name: raw, count: 0, wives: 0, husbands: 0, key });
+      const f = stats.get(key);
+      f.count += 1;
+      if (p.gender === 'female') f.husbands += 1; else f.wives += 1;
     });
   });
-
-  // الأكثر ارتباطاً أولاً، وعند التساوي ترتيب أبجدي
-  const families = Array.from(stats.values())
+  fgFamilies = Array.from(stats.values())
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ar'));
 
   const countEl = document.getElementById('stat-families');
-  if (countEl) countEl.textContent = families.length;
+  if (countEl) countEl.textContent = fgFamilies.length;
+  const c = document.getElementById('fg-count'), l = document.getElementById('fg-links');
+  if (c) c.textContent = fgFamilies.length;
+  if (l) l.textContent = fgFamilies.reduce((n, f) => n + f.count, 0);
+  wireFamilyGalaxy();
+  drawFamilyGalaxy();
+}
 
-  // ===== الصندوق الأول: أسماء العوائل كشارات =====
-  const chipsBox = document.getElementById('families-chips');
-  if (chipsBox) {
-    chipsBox.innerHTML = '';
-    if (families.length === 0) {
-      chipsBox.innerHTML = '<div class="families-empty">لم تُسجَّل أي عائلة بعد — تُضاف تلقائياً عند تحديد «متزوج/متزوجة» وكتابة اسم عائلة الزوج أو الزوجة.</div>';
-    } else {
-      // ترتيب أبجدي في قائمة الأسماء
-      families.slice()
-        .sort((a, b) => a.name.localeCompare(b.name, 'ar'))
-        .forEach(f => {
-          const chip = document.createElement('button');
-          chip.type = 'button';
-          chip.className = 'family-chip';
-          chip.textContent = f.name;
-          chip.title = 'اعرض الأفراد المرتبطين بعائلة ' + f.name;
-          chip.addEventListener('click', () => openFamilyMembersModal(f.name, f.key));
-          chipsBox.appendChild(chip);
-        });
-    }
-  }
+function fgSplitText(f) {
+  return [f.wives ? `عائلة الزوجة ${f.wives}` : '', f.husbands ? `عائلة الزوج ${f.husbands}` : ''].filter(Boolean).join(' · ');
+}
 
-  // ===== الصندوق الثاني: رسم بياني بعدد الروابط =====
-  const barsBox = document.getElementById('families-bars');
-  if (!barsBox) return;
-  barsBox.innerHTML = '';
+function wireFamilyGalaxy() {
+  if (fgWired) return;
+  const stage = document.getElementById('fg-stage');
+  if (!stage) return;
+  fgWired = true;
+  stage.addEventListener('click', e => {
+    const b = e.target.closest('[data-fam]');
+    if (!b) return;
+    const f = fgFamilies.find(x => x.key === b.dataset.fam);
+    if (f) openFamilyMembersModal(f.name, f.key);
+  });
+  window.addEventListener('resize', () => {
+    clearTimeout(fgResizeT);
+    fgResizeT = setTimeout(() => { if (stage.clientWidth !== fgLastW) drawFamilyGalaxy(); }, 180);
+  });
+}
 
-  if (families.length === 0) {
-    barsBox.innerHTML = '<div class="families-empty">لا توجد بيانات لعرضها بعد.</div>';
+// تعبئة الدوائر: الأكبر قرب الشعار، وكل دائرة تُوضع ملاصقة لما سبقها في أقرب مكان للمركز.
+// على الشاشة العريضة يتمدّد الشكل أفقياً (بيضوي)، وعلى الجوال يكون دائرياً.
+function drawFamilyGalaxy() {
+  const stage = document.getElementById('fg-stage');
+  if (!stage) return;
+  const W = stage.clientWidth;
+  fgLastW = W;
+  if (!fgFamilies.length) {
+    stage.style.height = '';
+    stage.innerHTML = '<div class="families-empty">لم تُسجَّل أي عائلة بعد — تُضاف تلقائياً عند تحديد «متزوج/متزوجة» وكتابة اسم عائلة الزوج أو الزوجة.</div>';
     return;
   }
-
-  const max = families[0].count || 1;
-
-  families.forEach((f, i) => {
-    const row = document.createElement('div');
-    row.className = 'family-bar-row';
-
-    const rank = document.createElement('span');
-    rank.className = 'fb-rank';
-    rank.textContent = (i + 1);
-
-    const name = document.createElement('button');
-    name.type = 'button';
-    name.className = 'fb-name';
-    name.textContent = f.name;
-    name.title = 'اعرض الأفراد المرتبطين بعائلة ' + f.name;
-    name.addEventListener('click', () => openFamilyMembersModal(f.name, f.key));
-
-    const track = document.createElement('div');
-    track.className = 'fb-track';
-
-    const fill = document.createElement('div');
-    fill.className = 'fb-fill';
-    // أقل عرض 14% حتى يبقى الرقم مقروءاً داخل الشريط
-    fill.style.width = Math.max(14, (f.count / max) * 100) + '%';
-
-    const val = document.createElement('span');
-    val.className = 'fb-val';
-    val.textContent = f.count;
-
-    fill.appendChild(val);
-    track.appendChild(fill);
-    row.appendChild(rank);
-    row.appendChild(name);
-    row.appendChild(track);
-    barsBox.appendChild(row);
-  });
-
-  // عرض عمود الأسماء تتكفّل به شبكة CSS (max-content) فيتسع لأطول اسم تلقائياً
+  const mobile = W < 620;
+  const max = fgFamilies[0].count || 1;
+  const rMin = mobile ? 35 : 44, rMax = mobile ? 62 : 88, core = mobile ? 48 : 66, gap = mobile ? 3 : 5;
+  // يبني التعبئة لنسبة عرض/ارتفاع معيّنة
+  const pack = ax => {
+    const placed = [{ x: 0, y: 0, r: core + 6, core: true }];
+    fgFamilies.forEach((f, i) => {
+      const r = rMin + (rMax - rMin) * Math.sqrt(f.count / max);
+      let best = null;
+      for (const p of placed) {
+        for (let a = 0; a < 360; a += 6) {
+          const t = a * Math.PI / 180, d = p.r + r + gap;
+          const x = p.x + Math.cos(t) * d, y = p.y + Math.sin(t) * d;
+          if (placed.some(q => Math.hypot(q.x - x, q.y - y) < q.r + r + gap - 0.5)) continue;
+          const s = Math.hypot(x / ax, y);
+          if (!best || s < best.s) best = { x, y, s };
+        }
+      }
+      placed.push({ x: best.x, y: best.y, r, f, i });
+    });
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    placed.forEach(p => { x0 = Math.min(x0, p.x - p.r); x1 = Math.max(x1, p.x + p.r); y0 = Math.min(y0, p.y - p.r); y1 = Math.max(y1, p.y + p.r); });
+    return { placed, x0, x1, y0, y1 };
+  };
+  // الكمبيوتر: شكل بيضوي عريض. الجوال: يطول للأسفل بدل أن تصغر الدوائر (حتى تبقى الأسماء مقروءة)
+  let L;
+  if (!mobile) L = pack(Math.min(2.6, Math.max(1.4, W / 460)));
+  else {
+    for (const ax of [1, 0.85, 0.72, 0.62, 0.54, 0.47, 0.4, 0.34]) {
+      L = pack(ax);
+      if ((W - 6) / (L.x1 - L.x0) >= 0.86) break;
+    }
+  }
+  const { placed, x0, x1, y0, y1 } = L;
+  const k = Math.min(1.05, (W - 6) / (x1 - x0));
+  stage.style.height = Math.ceil((y1 - y0) * k + 10) + 'px';
+  const cx = W / 2 - ((x0 + x1) / 2) * k, cy = 5 - y0 * k;
+  stage.innerHTML = placed.map(p => {
+    const X = (cx + p.x * k).toFixed(1), Y = (cy + p.y * k).toFixed(1), D = p.r * 2 * k;
+    if (p.core) {
+      const cd = (core * 2 * k).toFixed(1);
+      return `<div class="fg-core" style="left:${X}px;top:${Y}px;width:${cd}px;height:${cd}px"><img src="logo-header.webp?v=1" alt="عائلة الماجد"></div>`;
+    }
+    const f = p.f, tier = p.i === 0 ? 't1' : p.i < 4 ? 't2' : p.i < 10 ? 't3' : 't4';
+    const fs = Math.max(10.5, Math.min(18, D / 6.4));
+    const ps = Math.max(9.5, Math.min(13, D / 9.5));
+    const pills = [f.wives ? `<span class="fg-pill fw">${FG_ICON_W}${f.wives}</span>` : '', f.husbands ? `<span class="fg-pill fh">${FG_ICON_H}${f.husbands}</span>` : ''].join('');
+    const label = `عائلة ${f.name}: ${f.count} ${f.count === 1 ? 'رابط' : 'روابط'} — ${fgSplitText(f)}`;
+    return `<button type="button" class="fg-b ${tier}" data-fam="${escapeHtmlLocal(f.key)}" style="left:${X}px;top:${Y}px;width:${D.toFixed(1)}px;height:${D.toFixed(1)}px;--fs:${fs.toFixed(1)}px;--ps:${ps.toFixed(1)}px" title="${escapeHtmlLocal(label)}" aria-label="${escapeHtmlLocal(label)}">
+        <span class="fg-in"><span class="fg-n">${escapeHtmlLocal(f.name)}</span><span class="fg-c">${f.count}</span><span class="fg-ps">${pills}</span></span>
+      </button>`;
+  }).join('');
 }
 
 // ---------------------------------------------------------------------
