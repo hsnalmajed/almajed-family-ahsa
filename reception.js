@@ -430,11 +430,23 @@
   // ------------------------------------------------------------------
   // النشاط التجاري: يُسأل عنه في الاستقبال، والمالك ورقم التواصل يُعبَّآن تلقائياً من الشخص نفسه
   // ------------------------------------------------------------------
+  const BX_T = { location: { icon: '📍', title: 'موقع المحل', add: '📍 موقع المحل' }, store: { icon: '🛒', title: 'المتجر الإلكتروني', add: '🛒 موقع المتجر' }, other: { icon: '📝', title: 'أخرى', add: '➕ أخرى' } };
+  // قائمة المجال: نفس قائمة «العلامات التجارية» مع البحث وإمكانية كتابة مجال جديد
+  function catListHtml(v) {
+    const cats = typeof BUSINESS_CATEGORIES_ADMIN !== 'undefined' ? BUSINESS_CATEGORIES_ADMIN : [];
+    const q = String(v || '').trim().toLowerCase();
+    let h = cats.filter(c => !q || c.toLowerCase().includes(q)).map(c => `<div class="cat-combo-item" data-rw="biz-cat" data-v="${esc(c)}">${esc(c)}</div>`).join('');
+    if (q && !cats.some(c => c.toLowerCase() === q)) h += `<div class="cat-combo-item" data-rw="biz-cat" data-v="${esc(String(v).trim())}"><span class="cci-new">➕ استخدام: «${esc(String(v).trim())}»</span></div>`;
+    return h || '<div class="cat-combo-item" style="color:var(--muted);cursor:default;">لا نتائج — اكتب مجالاً جديداً</div>';
+  }
+  function showCats(open) {
+    const l = $('rw-catlist'), i = $('rw-cat'); if (!l || !i) return;
+    if (open) { l.innerHTML = catListHtml(i.value); l.style.display = 'block'; } else l.style.display = 'none';
+  }
   const canWriteBiz = () => ownerView() || !!(window.AdminRole && (window.AdminRole.canTab('biz') || window.AdminRole.canTab('requests')));
   const knownPhone = d => (String(d.phone || '').replace(/\D/g, '').length >= 5 ? d.phone : '');
   function bizHtml(p) {
     const mine = isNew(p.id) ? [] : (typeof allBusinessesAdmin !== 'undefined' ? allBusinessesAdmin : []).filter(b => String(b.ownerId) === String(p.id));
-    const cats = typeof BUSINESS_CATEGORIES_ADMIN !== 'undefined' ? BUSINESS_CATEGORIES_ADMIN : [];
     const f = bizForm;
     const ph = knownPhone(p);
     return `
@@ -444,16 +456,16 @@
         ${mine.length ? `<div class="rw-lbl">مسجّل ${W(p, 'له', 'لها')} في الموقع:</div><div class="rw-chips">${mine.map(b => `<span class="rw-chip">✓ ${esc(b.bizName || '')}${b.category ? ' · ' + esc(b.category) : ''}</span>`).join('')}</div>` : ''}
         ${bizD.length ? `<div class="rw-lbl">سيُضاف عند الحفظ:</div>${bizD.map((b, i) => `
           <div class="rw-bizrow">${b.logo ? `<img src="${b.logo}" alt="">` : `<span class="rw-bizph">${esc((b.name || '؟').trim().charAt(0))}</span>`}
-            <span><b>${esc(b.name)}</b><small>${esc(b.cat)}${b.phone ? ' · 📞 ' + esc(b.phone) : ''}${b.logo ? '' : ' · بدون شعار'}</small></span>
+            <span><b>${esc(b.name)}</b><small>${esc(b.cat)}${b.phone ? ' · 📞 ' + esc(b.phone) : ''}${b.logo ? '' : ' · بدون شعار'}${(b.extras || []).length && window.BizExtras ? ' · ' + esc(BizExtras.summary(b.extras)) : ''}</small></span>
             <button type="button" class="rw-x" data-rw="biz-rm" data-i="${i}" aria-label="حذف">✕</button></div>`).join('')}` : ''}
         ${!f ? `<div class="rw-addrow">
             ${bizD.length || mine.length ? '' : `<button type="button" class="btn btn-secondary" data-rw="next">لا</button>`}
             <button type="button" class="btn btn-primary rw-grow" data-rw="biz-new">＋ ${bizD.length || mine.length ? 'نشاط آخر' : 'نعم — أضف نشاطه'}</button>
           </div>` : `
         <div class="rw-bizform">
-          <label class="rw-field"><span class="rw-lbl">اسم النشاط أو العلامة <span class="rw-req">*</span></span><input class="rw-inp" data-bizf="name" value="${esc(f.name)}" placeholder="مثل: مطعم الأصالة" autocomplete="off" data-autofocus></label>
-          <label class="rw-field"><span class="rw-lbl">المجال <span class="rw-req">*</span></span><input class="rw-inp" data-bizf="cat" value="${esc(f.cat)}" list="rw-bizcats" placeholder="اختر أو اكتب" autocomplete="off"></label>
-          <datalist id="rw-bizcats">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+          <label class="rw-field"><span class="rw-lbl">اسم النشاط أو العلامة <span class="rw-req">*</span></span><input class="rw-inp" data-bizf="name" value="${esc(f.name)}" placeholder="مثل: مطعم الأصالة" autocomplete="off" ${f.name ? '' : 'data-autofocus'}></label>
+          <div class="rw-field"><span class="rw-lbl">مجال النشاط <span class="rw-req">*</span></span>
+            <div class="cat-combo"><input class="cat-combo-input" data-bizf="cat" id="rw-cat" value="${esc(f.cat)}" placeholder="ابحث أو اكتب مجال النشاط" autocomplete="off"><span class="cat-combo-caret">▾</span><div class="cat-combo-list" id="rw-catlist"></div></div></div>
           <label class="rw-field"><span class="rw-lbl">رقم التواصل للنشاط <span class="rw-req">*</span></span>
             <input class="rw-inp" type="tel" dir="ltr" inputmode="tel" data-bizf="phone" value="${esc(f.phone)}" placeholder="05xxxxxxxx">
             <span class="rw-note">${ph ? (f.phone === ph ? '✓ عُبّئ تلقائياً من جواله — غيّره إن كان للنشاط رقم آخر.' : `<button type="button" class="rw-link" data-rw="biz-ph">استخدام جواله ${esc(ph)}</button>`) : (p.last4 ? `رقمه المسجّل (•••• ${esc(p.last4)}) مخفي عنك — اكتب رقم النشاط.` : 'اكتب رقم النشاط.')}</span></label>
@@ -462,6 +474,15 @@
             <div class="rw-logo">${f.logo ? `<img src="${f.logo}" alt=""><button type="button" class="rw-link" data-rw="biz-logo-rm">إزالة</button>` : ''}
               <label class="btn btn-secondary btn-sm rw-filebtn">📷 ${f.logo ? 'تغيير' : 'إضافة صورة'}<input type="file" accept="image/*" data-bizf="logo" hidden></label></div>
             <span class="rw-note">يمكن إضافته لاحقاً من تبويب «العلامات التجارية».</span></div>
+          <div class="rw-field"><span class="rw-lbl">موقع المحل والمتجر الإلكتروني (اختياري)</span>
+            ${(f.extras || []).map((x, i) => `
+              <div class="bx-row"><div class="bx-row-head"><span class="bx-row-title">${BX_T[x.type].icon} ${BX_T[x.type].title}</span><button type="button" class="bx-remove" data-rw="biz-x-rm" data-i="${i}" aria-label="حذف">✕</button></div>
+                <div class="bx-fields">
+                  ${x.type !== 'store' ? `<input class="rw-inp" data-bx="${i}" data-k="label" value="${esc(x.label)}" placeholder="${x.type === 'location' ? 'اسم الفرع (اختياري) — مثال: فرع الهفوف' : 'اسم المعلومة — مثال: حساب إنستقرام'}">` : ''}
+                  <input class="rw-inp" data-bx="${i}" data-k="value" value="${esc(x.value)}" ${x.type === 'other' ? 'dir="auto"' : 'dir="ltr" inputmode="url"'} placeholder="${x.type === 'location' ? 'https://maps.app.goo.gl/...' : (x.type === 'store' ? 'https://example.com' : 'القيمة — رقم أو رابط أو اسم حساب')}">
+                </div></div>`).join('')}
+            <div class="bx-add-btns">${Object.keys(BX_T).map(t => `<button type="button" class="bx-add" data-rw="biz-x-add" data-t="${t}">${BX_T[t].add}</button>`).join('')}</div>
+          </div>
           ${f.err ? `<p class="rw-miss-t">${esc(f.err)}</p>` : ''}
           <div class="rw-row"><button type="button" class="btn btn-secondary" data-rw="biz-cancel">إلغاء</button><button type="button" class="btn btn-primary rw-grow" data-rw="biz-ok">✓ إضافة النشاط</button></div>
         </div>`}
@@ -476,7 +497,20 @@
     const miss = [!name && 'اسم النشاط', !cat && 'المجال', String(phone).replace(/\D/g, '').length < 5 && 'رقم التواصل'].filter(Boolean);
     if (miss.length) { f.err = 'ينقص: ' + miss.join('، '); render(); return false; }
     if (bizD.some(b => nrm(b.name) === nrm(name))) { f.err = 'هذا النشاط مضاف مسبقاً في القائمة.'; render(); return false; }
-    bizD.push({ name, cat, phone, logo: f.logo || '' });
+    const extras = [];
+    for (const x of (f.extras || [])) {
+      const label = String(x.label || '').trim(), raw = String(x.value || '').trim();
+      if (!label && !raw) continue;
+      if (x.type !== 'other') {
+        const url = window.BizExtras ? BizExtras.normalizeUrl(raw) : raw;
+        if (!url) { f.err = `رابط «${BX_T[x.type].title}» غير صحيح — الصق رابطاً كاملاً أو احذفه.`; render(); return false; }
+        extras.push({ type: x.type, label: x.type === 'location' ? label : '', value: url });
+      } else {
+        if (!label || !raw) { f.err = 'في «أخرى»: اكتب اسم المعلومة وقيمتها معاً، أو احذفها.'; render(); return false; }
+        extras.push({ type: 'other', label, value: raw });
+      }
+    }
+    bizD.push({ name, cat, phone, logo: f.logo || '', extras: window.BizExtras ? BizExtras.sanitize(extras) : extras });
     bizForm = null; return true;
   }
 
@@ -631,7 +665,7 @@
       const ownerId = isNew(main.id) ? map[main.id] : main.id;
       for (const b of bizD) {
         if (ownerId == null) { errors += `لم يُحفظ نشاط «${b.name}» لأن الشخص لم يُسجَّل. `; continue; }
-        const rec = { bizName: b.name, category: b.cat, bizPhone: b.phone, logoURL: b.logo || '', ownerId: Number(ownerId), ownerRef: chain(main, 3), extras: [] };
+        const rec = { bizName: b.name, category: b.cat, bizPhone: b.phone, logoURL: b.logo || '', ownerId: Number(ownerId), ownerRef: chain(main, 3), extras: b.extras || [] };
         try {
           if (canWriteBiz()) {
             await db.collection('businesses').add({ ...rec, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
@@ -936,8 +970,11 @@
         drawSheet(); break;
       }
       case 'reg': startReg(''); break;
-      case 'biz-new': { const p = get(view.id); bizForm = { name: '', cat: '', phone: knownPhone(p), logo: '', err: '' }; render(); break; }
+      case 'biz-new': { const p = get(view.id); bizForm = { name: '', cat: '', phone: knownPhone(p), logo: '', err: '', extras: [] }; render(); break; }
       case 'biz-ok': if (commitBizForm(false)) render(); break;
+      case 'biz-cat': if (bizForm) { bizForm.cat = b.dataset.v; bizForm.err = ''; render(); } break;
+      case 'biz-x-add': if (bizForm) { bizForm.extras.push({ type: b.dataset.t, label: '', value: '' }); render(); setTimeout(() => { const ins = document.querySelectorAll(`[data-bx="${bizForm.extras.length - 1}"]`); if (ins.length) ins[0].focus(); }, 60); } break;
+      case 'biz-x-rm': if (bizForm) { bizForm.extras.splice(Number(b.dataset.i), 1); render(); } break;
       case 'biz-cancel': bizForm = null; render(); break;
       case 'biz-rm': bizD.splice(Number(b.dataset.i), 1); render(); break;
       case 'biz-ph': if (bizForm) { bizForm.phone = knownPhone(get(view.id)); render(); } break;
@@ -964,7 +1001,8 @@
   function onInput(e) {
     const t = e.target;
     if (t.dataset && t.dataset.phone) { const d = get(t.dataset.phone); if (d) d.phone = t.value.trim(); return; }
-    if (t.dataset && t.dataset.bizf && bizForm && t.dataset.bizf !== 'logo') { bizForm[t.dataset.bizf] = t.value; bizForm.err = ''; return; }
+    if (t.dataset && t.dataset.bizf && bizForm && t.dataset.bizf !== 'logo') { bizForm[t.dataset.bizf] = t.value; bizForm.err = ''; if (t.id === 'rw-cat') showCats(true); return; }
+    if (t.dataset && t.dataset.bx != null && bizForm && bizForm.extras[Number(t.dataset.bx)]) { bizForm.extras[Number(t.dataset.bx)][t.dataset.k] = t.value; bizForm.err = ''; return; }
     if (!S) return;
     if (t.id === 'rw-sq') { S.q = t.value; drawSres(); const g = $('rw-go-new'); if (g && t.value.trim()) g.textContent = `＋ أضف «${t.value.trim().split(/\s+/)[0]}» للشجرة الآن`; }
     else if (t.id === 'rw-nn') { S.newName = t.value; const c = document.querySelector('#rw-sheet [data-rw="create-new"]'); if (c) c.disabled = !t.value.trim(); }
@@ -1121,6 +1159,9 @@
         const panel = $('rc-panel');
         panel.addEventListener('click', onClick);
         panel.addEventListener('input', onInput);
+        panel.addEventListener('focusin', e => { if (e.target.id === 'rw-cat') showCats(true); });
+        panel.addEventListener('focusout', e => { if (e.target.id === 'rw-cat') setTimeout(() => showCats(false), 150); });
+        panel.addEventListener('mousedown', e => { if (e.target.closest('#rw-catlist')) e.preventDefault(); });
         panel.addEventListener('change', async e => {
           const t = e.target;
           if (!(t.dataset && t.dataset.bizf === 'logo' && t.files && t.files[0] && bizForm)) return;

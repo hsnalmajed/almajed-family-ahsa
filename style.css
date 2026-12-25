@@ -2948,3 +2948,20 @@ a.rw-wa { text-decoration: none; text-align: center; }
 .biz-logo-ph { display: grid; place-items: center; font-size: 2.2rem; font-weight: 800; color: var(--gold-dark); background: var(--gold-light) !important; }
 .rc-newbtn { white-space: nowrap; min-height: 46px; border: 1.5px dashed var(--accent) !important; color: var(--gold-dark) !important; background: #fdf6e1 !important; font-weight: 800; }
 .rw-sheet[hidden], .rw-backdrop[hidden] { display: none !important; }
+
+/* ===== «هل لديك علامة تجارية؟» داخل نماذج الشجرة ===== */
+.bb { border: 1px dashed var(--accent); background: #fffdf6; border-radius: 12px; padding: 12px; margin: 4px 0 14px; }
+.bb [hidden] { display: none !important; }
+.bb-q { display: grid; gap: 8px; }
+.bb-qt { font-weight: 800; color: var(--primary-dark); font-size: .92rem; }
+.bb-body { margin-top: 10px; display: grid; gap: 10px; }
+.bb-list { display: grid; gap: 12px; }
+.bb-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+.bb-card-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.bb-card-t { color: var(--gold-dark); }
+.bb-rm { background: none; border: 0; color: #a33c34; font: inherit; font-size: .82rem; font-weight: 700; cursor: pointer; }
+.bb-prev { display: block; width: 84px; height: 84px; object-fit: contain; border: 1px solid var(--border); border-radius: 12px; margin-top: 8px; background: #fff; }
+.bb-phone { margin-top: 8px; width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; box-sizing: border-box; }
+.bb-sm { font-weight: 400; color: var(--muted); }
+.bb-more { justify-self: start; }
+.req-biz-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .req-biz-line img { width: 28px; height: 28px; object-fit: contain; border-radius: 6px; border: 1px solid var(--border); background: #fff; }

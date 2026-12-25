@@ -980,6 +980,7 @@ function renderRequests() {
       const members = r.members || [];
       const membersHtml = members.map(m =>
         `<div class="req-meta">• ${escapeHtml(m.firstName)}${dupBadgeAdmin(m.parentKey, m.firstName)} — ${escapeHtml(RELATION_LABELS_AR[m.relationType] || m.relationType)} (${GENDER_LABELS_AR[m.gender] || ''})${m.phone ? ' — ' + escapeHtml(phoneForViewer(m.phone)) : ''} —${escapeHtml(maritalLabel(m.maritalStatus, m.gender, m.spouseFamilies || m.spouseFamily) + spouseLinksLabel(m.gender, m.spouseLinks))}${(m.motherId || m.motherName) ? ' — الأم: ' + escapeHtml(m.motherId ? ('(' + m.motherId + ') ' + ((allPersonsAdmin.find(p => p.displayId === Number(m.motherId)) || {}).firstName || '')) : m.motherName) : ''}</div>`
+        + (Array.isArray(m.businesses) ? m.businesses.map(b => `<div class="req-meta req-biz-line"><img src="${safeImgSrc(b.logoURL)}" alt="" onerror="this.style.visibility='hidden'">🏷️ علامة تجارية لـ ${escapeHtml(m.firstName)}: <b>${escapeHtml(b.bizName || '')}</b> — ${escapeHtml(b.category || '')}${b.bizPhone ? ' — 📞 ' + escapeHtml(b.bizPhone) : ''}${(window.BizExtras && BizExtras.summary(b.extras)) ? ' — ' + escapeHtml(BizExtras.summary(b.extras)) : ''}</div>`).join('') : '')
       ).join('');
       row.innerHTML = `
         <div class="req-info">
@@ -1001,7 +1002,7 @@ function renderRequests() {
           <div class="req-name">🏷️ علامة تجارية جديدة: <b>${escapeHtml(r.bizName || '')}</b></div>
           <div class="req-meta">المجال: ${escapeHtml(r.category || '—')}</div>
           <div class="req-meta">المالك: ${escapeHtml(owner)}</div>
-          <div class="req-meta">رقم التواصل: ${escapeHtml(r.bizPhone || '—')}</div>
+          <div class="req-meta">رقم التواصل: ${r.bizPhone ? escapeHtml(r.bizPhone) : (r.bizPhoneFromOwner ? 'رقم المالك المسجّل (يُنسخ عند القبول)' : '—')}</div>
           ${(window.BizExtras && BizExtras.sanitize(r.extras).length) ? `<div class="req-biz-extras">${BizExtras.renderRows(r.extras)}</div>` : ''}
         </div>
         <div class="req-actions">
@@ -1097,8 +1098,10 @@ async function approveBatchRequest(requestId, btnEl) {
     const reqRef = db.collection('requests').doc(requestId);
     const counterRef = db.collection('meta').doc('counter');
     const batchReciprocal = [];
+    let batchBiz = [];
 
     await db.runTransaction(async (tx) => {
+      batchBiz = [];
       const reqSnap = await tx.get(reqRef);
       if (!reqSnap.exists) throw new Error('الطلب لم يعد موجوداً');
       const reqData = reqSnap.data();
@@ -1128,6 +1131,11 @@ async function approveBatchRequest(requestId, btnEl) {
           parentKey: m.parentKey,
           createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
+        // العلامات التجارية المرفقة مع الفرد: تُنشأ برقمه الجديد بعد نجاح المعاملة
+        if (Array.isArray(m.businesses) && m.businesses.length) {
+          const fa = personsByDisplayIdAdmin[String(m.parentKey)];
+          batchBiz.push({ ownerId: lastId, ownerRef: [m.firstName, fa && fa.firstName].filter(Boolean).join(' '), list: m.businesses });
+        }
         // نجمع الروابط لتطبيق الربط التبادلي بعد نجاح المعاملة
         if (married && Array.isArray(m.spouseLinks) && m.spouseLinks.length) {
           batchReciprocal.push({ memberId: lastId, memberName: m.firstName, links: m.spouseLinks });
@@ -1153,6 +1161,22 @@ async function approveBatchRequest(requestId, btnEl) {
         } catch (e) { console.error('تعذّر الربط التبادلي (دفعة) مع', link, e); }
       }
     }
+    let bizFailed = 0;
+    for (const rec of batchBiz) {
+      for (const b of rec.list) {
+        try {
+          await db.collection('businesses').add({
+            bizName: String(b.bizName || '').slice(0, 80), category: String(b.category || '').slice(0, 60),
+            logoURL: safeImgSrc(b.logoURL), bizPhone: String(b.bizPhone || '').slice(0, 30),
+            extras: window.BizExtras ? BizExtras.sanitize(b.extras) : [],
+            ownerId: rec.ownerId, ownerRef: rec.ownerRef,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+          });
+          logAdminAction('biz-add', `علامة تجارية مع قبول الإضافة: ${b.bizName || ''} — المالك ${rec.ownerRef} (#${rec.ownerId})`);
+        } catch (e) { console.error('تعذّر إنشاء العلامة التجارية', b, e); bizFailed++; }
+      }
+    }
+    if (bizFailed) alert(`قُبل الطلب، لكن تعذّر إنشاء ${bizFailed} علامة تجارية (تحتاج صلاحية «العلامات التجارية» أو «الطلبات»). أضفها من تبويب العلامات التجارية.`);
     logAdminAction('approve', 'قبول ' + describeRequestForLog(reqForLog));
   } catch (err) {
     console.error(err);
@@ -1244,6 +1268,16 @@ async function approveBusinessRequest(requestId, btnEl) {
   const reqForLog = pendingRequests.find(x => x.id === requestId);
   try {
     const reqRef = db.collection('requests').doc(requestId);
+    // «رقمي المسجّل»: الزائر لا يرى رقمه كاملاً، فيُنسخ هنا من بياناته الخاصة (للمالك فقط)
+    let ownerPhone = '';
+    if (reqForLog && reqForLog.bizPhoneFromOwner && !reqForLog.bizPhone && reqForLog.ownerId != null) {
+      const op = personsByDisplayIdAdmin[String(reqForLog.ownerId)];
+      if (op && op.id) {
+        try { const ps = await db.collection('personsPrivate').doc(op.id).get(); ownerPhone = ps.exists ? String(ps.data().phone || '') : ''; }
+        catch (e) { console.warn('لا صلاحية لقراءة رقم المالك', e); }
+      }
+      if (!ownerPhone && !confirm('صاحب العلامة اختار «رقمي المسجّل»، ولا يمكن قراءة رقمه بصلاحيتك.\nستُضاف العلامة بدون رقم تواصل (يمكن إضافته لاحقاً من تبويب العلامات التجارية).\nمتابعة؟')) return;
+    }
     await db.runTransaction(async (tx) => {
       const reqSnap = await tx.get(reqRef);
       if (!reqSnap.exists) throw new Error('الطلب لم يعد موجوداً');
@@ -1256,7 +1290,7 @@ async function approveBusinessRequest(requestId, btnEl) {
         logoURL: safeImgSrc(r.logoURL),
         ownerRef: r.ownerRef || '',
         ownerId: (typeof r.ownerId === 'number') ? r.ownerId : null,
-        bizPhone: r.bizPhone || '',
+        bizPhone: r.bizPhone || ownerPhone || '',
         category: r.category || '',
         extras: window.BizExtras ? BizExtras.sanitize(r.extras) : [],
         createdAt: firebase.firestore.FieldValue.serverTimestamp()

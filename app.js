@@ -720,6 +720,39 @@ function maskPhone(phone) {
 // هل ضغط المستخدم "تغيير الرقم" في هذه الجلسة؟
 let phoneChangeRequested = false;
 
+// قسم «العلامة التجارية» داخل نموذجي التحديث والإضافة (bizblocks.js)
+let updateBiz = null, addBiz = null;
+function bizBlocksOpts(phoneFn) {
+  return {
+    categories: () => BUSINESS_CATEGORIES,
+    resize: f => resizeImageToBase64(f, 320, 0.8),
+    phone: phoneFn
+  };
+}
+function getUpdateBiz() {
+  const el = document.getElementById('update-biz-blocks');
+  if (!updateBiz && el && window.BizBlocks) {
+    updateBiz = BizBlocks.create(el, bizBlocksOpts(() => {
+      const ph = document.getElementById('update-phone');
+      const typed = ph && ph.style.display !== 'none' ? ph.value : '';
+      const p = selectedTargetPerson || {};
+      return { typed, last4: p.phoneLast4 || String(p.phone || '').replace(/\D/g, '').slice(-4) };
+    }));
+    const ph = document.getElementById('update-phone');
+    if (ph) ph.addEventListener('input', () => updateBiz.refresh());
+  }
+  return updateBiz;
+}
+function getAddBiz() {
+  const el = document.getElementById('input-biz-blocks');
+  if (!addBiz && el && window.BizBlocks) {
+    addBiz = BizBlocks.create(el, bizBlocksOpts(() => ({ typed: (document.getElementById('input-phone') || {}).value || '', last4: '' })));
+    const ph = document.getElementById('input-phone');
+    if (ph) ph.addEventListener('input', () => addBiz.refresh());
+  }
+  return addBiz;
+}
+
 function openUpdateModal(person) {
   selectedTargetPerson = person;
   selectedUpdatePhotoFile = null;
@@ -792,6 +825,7 @@ function openUpdateModal(person) {
   if (updateSpouseLinkList) updateSpouseLinkList.set(links);
   refreshSpouseOrigin('update-spouse-in-family', 'update-spouse-link-block', 'update-spouse-family-block');
 
+  const ub = getUpdateBiz(); if (ub) ub.reset();
   document.getElementById('update-modal').classList.add('open');
 }
 function closeUpdateModal() {
@@ -925,6 +959,15 @@ async function submitUpdateInfo(evt) {
   btn.disabled = true;
   btn.textContent = 'جارٍ الإرسال...';
 
+  // العلامات التجارية (إن وُجدت): نتحقق منها قبل إرسال أي شيء
+  const ub = getUpdateBiz();
+  const bizRes = ub ? await ub.read() : { values: [], error: '' };
+  if (bizRes.error) {
+    showToast(bizRes.error, true);
+    btn.disabled = false; btn.textContent = 'إرسال طلب التحديث';
+    return;
+  }
+
   try {
     let photoURL = '';
     if (selectedUpdatePhotoFile) {
@@ -953,6 +996,20 @@ async function submitUpdateInfo(evt) {
 
     await db.collection('requests').add(payload);
 
+    // كل علامة تجارية طلبٌ مستقل للمراجعة، والمالك هو الشخص نفسه
+    for (const b of bizRes.values) {
+      await db.collection('requests').add({
+        requestType: 'business',
+        bizName: b.bizName, category: b.category, logoURL: b.logoURL,
+        bizPhone: b.bizPhone, bizPhoneFromOwner: !!b.bizPhoneFromOwner, extras: b.extras,
+        ownerId: selectedTargetPerson.displayId,
+        ownerRef: shortLineage(selectedTargetPerson, 2) || selectedTargetPerson.firstName,
+        source: 'update',
+        requestStatus: 'pending',
+        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+    }
+
     sendUpdateRequestEmailNotification({
       targetPersonId: selectedTargetPerson.displayId,
       targetPersonName: selectedTargetPerson.firstName,
@@ -960,7 +1017,9 @@ async function submitUpdateInfo(evt) {
       status
     });
 
-    showToast('تم إرسال طلب التحديث بنجاح، سيتم مراجعته من قِبل المدير.');
+    showToast(bizRes.values.length
+      ? `تم إرسال طلب التحديث و${bizRes.values.length === 1 ? 'العلامة التجارية' : bizRes.values.length + ' علامات تجارية'} للمراجعة.`
+      : 'تم إرسال طلب التحديث بنجاح، سيتم مراجعته من قِبل المدير.');
     closeUpdateModal();
   } catch (err) {
     console.error(err);
@@ -986,6 +1045,7 @@ function openAddModal(person) {
   document.getElementById('add-member-form').style.display = 'none';
   document.getElementById('photo-preview').style.display = 'none';
   renderPendingMembers();
+  const ab = getAddBiz(); if (ab) ab.reset();
 
   document.getElementById('add-modal').classList.add('open');
 }
@@ -1008,7 +1068,7 @@ function renderPendingMembers() {
   }
   box.style.display = 'block';
   box.innerHTML = `<div class="added-members-title">سيتم إرسال ${pendingMembers.length} فرد ضمن هذا الطلب:</div>` +
-    pendingMembers.map((m, i) => `<div class="added-member-chip">✅ ${escapeHtmlLocal(m.firstName)} <span>(${escapeHtmlLocal(RELATION_LABELS[m.relationType] || m.relationType)})</span><button type="button" class="chip-remove" data-remove-member="${i}" aria-label="حذف">✕</button></div>`).join('');
+    pendingMembers.map((m, i) => `<div class="added-member-chip">✅ ${escapeHtmlLocal(m.firstName)} <span>(${escapeHtmlLocal(RELATION_LABELS[m.relationType] || m.relationType)})</span>${m.businesses && m.businesses.length ? ` <span>🏷️ ${m.businesses.length}</span>` : ''}<button type="button" class="chip-remove" data-remove-member="${i}" aria-label="حذف">✕</button></div>`).join('');
   box.querySelectorAll('[data-remove-member]').forEach(btn => {
     btn.addEventListener('click', () => {
       pendingMembers.splice(parseInt(btn.dataset.removeMember, 10), 1);
@@ -1388,6 +1448,14 @@ async function stashCurrentMember(showErrors) {
   }
   const gender = RELATION_TO_GENDER[selectedRelationType];
 
+  // العلامات التجارية للفرد الجديد: تُرفق معه، وتُنشأ برقمه عند قبول الطلب
+  const ab = getAddBiz();
+  const bizRes = ab ? await ab.read() : { values: [], error: '' };
+  if (bizRes.error) {
+    if (showErrors) showToast(bizRes.error, true);
+    return false;
+  }
+
   let photoURL = '';
   if (selectedPhotoFile) {
     photoURL = await resizeImageToBase64(selectedPhotoFile);
@@ -1415,9 +1483,11 @@ async function stashCurrentMember(showErrors) {
   pendingMembers.push({
     firstName, gender, phone, photoURL,
     relationType: selectedRelationType, parentKey,
-    maritalStatus, spouseFamilies, spouseLinks, spouseInFamily, motherId, motherName
+    maritalStatus, spouseFamilies, spouseLinks, spouseInFamily, motherId, motherName,
+    ...(bizRes.values.length ? { businesses: bizRes.values.map(b => ({ bizName: b.bizName, category: b.category, logoURL: b.logoURL, bizPhone: b.bizPhone, extras: b.extras })) } : {})
   });
   renderPendingMembers();
+  if (ab) ab.reset();
 
   // تفريغ النموذج استعداداً للفرد التالي
   document.getElementById('add-member-form').reset();
