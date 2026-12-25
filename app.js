@@ -2015,6 +2015,16 @@ function bizCountLabel(n) {
   return n + ' علامة';
 }
 
+// زر «عرض الكل» ظاهر دائماً (ما دامت هناك علامات) وبجانبه عدد كل العلامات
+function setBizToggle(toggle, mode) {
+  if (!toggle) return;
+  toggle.hidden = !mode;
+  if (!mode) return;
+  const n = bizList.length;
+  toggle.innerHTML = `${mode === 'all' ? '▦ عرض الكل' : '↔ عرض كشريط'} <span class="biz-count" aria-label="${bizCountLabel(n)}">${n}</span>`;
+  toggle.title = bizCountLabel(n);
+}
+
 function bizItemHtml(b, i) {
   return `<button type="button" class="biz-item" data-biz="${i}" title="${escapeHtmlLocal(b.bizName || '')}">
       ${safeImgSrc(b.logoURL) ? `<img class="biz-logo" src="${safeImgSrc(b.logoURL)}" alt="" loading="lazy" draggable="false" onerror="this.style.visibility='hidden'">` : `<span class="biz-logo biz-logo-ph" aria-hidden="true">${escapeHtmlLocal((b.bizName || '؟').trim().charAt(0))}</span>`}
@@ -2026,10 +2036,8 @@ function bizItemHtml(b, i) {
 function renderBusinessGrid() {
   const grid = document.getElementById('biz-grid');
   const toggle = document.getElementById('biz-view-btn');
-  const count = document.getElementById('biz-count');
   if (!grid) return;
-  if (toggle) toggle.hidden = true;
-  if (count) { count.hidden = bizList.length === 0; count.textContent = bizCountLabel(bizList.length); }
+  setBizToggle(toggle, bizList.length ? (bizView === 'all' ? 'strip' : 'all') : null);
   stopBizLoop();
   if (bizList.length === 0) {
     grid.className = 'biz-grid';
@@ -2040,7 +2048,6 @@ function renderBusinessGrid() {
   if (bizView === 'all') {
     grid.className = 'biz-grid';
     grid.innerHTML = items;
-    if (toggle) { toggle.hidden = false; toggle.textContent = '↔ عرض كشريط'; }
     return;
   }
   grid.className = 'biz-marquee';
@@ -2064,7 +2071,6 @@ function layoutBizMarquee() {
   const fits = setW <= grid.clientWidth + 1;
   const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const toggle = document.getElementById('biz-view-btn');
-  if (toggle) { toggle.hidden = fits; toggle.textContent = '▦ عرض الكل'; }
   if (fits) { grid.classList.add('is-static'); return; }
   if (reduce) { grid.classList.add('is-scroll'); return; }
   const clone = set.cloneNode(true);
