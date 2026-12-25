@@ -234,8 +234,8 @@ function drawFamilyList() {
     const label = `عائلة ${f.name}: ${f.count} ${f.count === 1 ? 'رابط' : 'روابط'} — ${fgSplitText(f)}`;
     return `<button type="button" class="fl-row" data-fam="${escapeHtmlLocal(f.key)}" title="${escapeHtmlLocal(label)}" aria-label="${escapeHtmlLocal(label)}">
         <span class="fl-rank${i < 3 ? ' top' : ''}">${i + 1}</span>
-        <span class="fl-name"><span class="fl-split">${f.husbands ? `<span class="fg-pill fh">${FG_ICON_H}${f.husbands}</span>` : ''}${f.wives ? `<span class="fg-pill fw">${FG_ICON_W}${f.wives}</span>` : ''}</span>
-          <b>${escapeHtmlLocal(f.name)}</b></span>
+        <span class="fl-name"><b>${escapeHtmlLocal(f.name)}</b>
+          <span class="fl-split">${f.husbands ? `<span class="fg-pill fh">${FG_ICON_H}${f.husbands}</span>` : ''}${f.wives ? `<span class="fg-pill fw">${FG_ICON_W}${f.wives}</span>` : ''}</span></span>
         <span class="fl-track"><span class="fl-bar" style="width:${Math.max(6, w).toFixed(1)}%">${f.wives ? `<span class="fl-w" style="flex:${f.wives}"></span>` : ''}${f.husbands ? `<span class="fl-h" style="flex:${f.husbands}"></span>` : ''}</span></span>
         <span class="fl-total">${f.count}</span>
       </button>`;
@@ -358,7 +358,7 @@ function renderFamilyGalaxy(stage, W, mult) {
   const rFloor = mobile ? 31 : 39;                          // أصغر دائرة مقروءة
   let rMin = mobile ? 38 : 46, rMax = mobile ? 64 : 86;
   // المساحة المستهدفة: الجوال ≈ مربع ونصف من عرضه، الكمبيوتر ≈ عرضه × 0.7
-  const targetArea = mobile ? W * W * 1.5 : W * Math.max(420, W * 0.62);
+  const targetArea = mobile ? W * W * 1.15 : W * Math.max(420, W * 0.55);
   const area = fgFamilies.reduce((a, f) => { const r = rMin + (rMax - rMin) * Math.sqrt(f.count / max); return a + Math.PI * r * r; }, 0) * 1.32;
   const shrink = Math.min(1, Math.sqrt(targetArea / area));
   rMin = Math.max(rFloor, rMin * shrink); rMax = Math.max(rMin * 1.45, rMax * Math.max(shrink, 0.72));
@@ -366,7 +366,12 @@ function renderFamilyGalaxy(stage, W, mult) {
   const core = Math.max(rMin * 1.15, (mobile ? 46 : 62) * Math.min(1.2, Math.max(shrink, 0.8)) * Math.min(mult, 1.3)), gap = mobile ? 2.5 : 4;
   const items = fgFamilies.map((f, i) => ({ f, i, r: rMin + (rMax - rMin) * Math.sqrt(f.count / max) }));
   const step = n > 45 ? 8 : 6;
-  const pack = ax => {
+  // الشكل لا يتجاوز عرض الشاشة أبداً، ويُملأ العرض كاملاً قبل أن يطول (بدل عمود ضيّق)
+  const halfW = (W - 8) / 2;
+  const ax = mobile ? 1 : Math.min(2.6, Math.max(1.3, W / 470));
+  const P = mobile ? 3 : 2;                                  // الجوال: مستطيل بحواف دائرية — الكمبيوتر: بيضوي
+  const score = (x, y) => Math.pow(Math.pow(Math.abs(x) / ax, P) + Math.pow(Math.abs(y), P), 1 / P);
+  const pack = () => {
     const placed = [{ x: 0, y: 0, r: core + 6, core: true }];
     items.forEach(it => {
       let best = null;
@@ -374,26 +379,22 @@ function renderFamilyGalaxy(stage, W, mult) {
         for (let a = 0; a < 360; a += step) {
           const t = a * Math.PI / 180, d = p.r + it.r + gap;
           const x = p.x + Math.cos(t) * d, y = p.y + Math.sin(t) * d;
+          if (Math.abs(x) + it.r > halfW) continue;
           let hit = false;
           for (const q of placed) { const dx = q.x - x, dy = q.y - y, m = q.r + it.r + gap - 0.5; if (dx * dx + dy * dy < m * m) { hit = true; break; } }
           if (hit) continue;
-          const s = Math.hypot(x / ax, y);
+          const s = score(x, y);
           if (!best || s < best.s) best = { x, y, s };
         }
       }
+      if (!best) best = { x: 0, y: placed.reduce((m, q) => Math.max(m, q.y + q.r), 0) + it.r + gap };
       placed.push({ ...it, x: best.x, y: best.y });
     });
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     placed.forEach(p => { x0 = Math.min(x0, p.x - p.r); x1 = Math.max(x1, p.x + p.r); y0 = Math.min(y0, p.y - p.r); y1 = Math.max(y1, p.y + p.r); });
     return { placed, x0, x1, y0, y1 };
   };
-  // نختار نسبة العرض/الارتفاع التي تملأ عرض الشاشة دون تصغير الدوائر
-  const target = mobile ? 1 : Math.min(2.6, Math.max(1.3, W / 470));
-  let L = null;
-  for (const ax of [target, target * 0.88, target * 0.76, target * 0.66, target * 0.57, target * 0.5, target * 0.44, target * 0.38, target * 0.33, target * 0.28]) {
-    L = pack(ax);
-    if ((W - 6) / (L.x1 - L.x0) >= 0.96) break;
-  }
+  const L = pack();
   const { placed, x0, x1, y0, y1 } = L;
   const k = Math.min(1.05, (W - 6) / (x1 - x0));
   stage.style.height = Math.ceil((y1 - y0) * k + 10) + 'px';
@@ -410,11 +411,11 @@ function renderFamilyGalaxy(stage, W, mult) {
     const longest = Math.max(...lines.map(x => x.length));
     const fs = Math.max(9.5, Math.min(18 * mult, D / 6, (D * (lines.length > 1 ? 0.74 : 0.8)) / (longest * 0.56)));
     const ps = Math.max(8.5, Math.min(13 * mult, D / 8.6));
-    // الأيقونات أعلى الدائرة: ♂ أزرق (عائلة الزوج) و♀ وردي (عائلة الزوجة)
+    // تحت العدد: ♂ أزرق (عائلة الزوج) و♀ وردي (عائلة الزوجة)
     const pills = [f.husbands ? `<span class="fg-pill fh">${FG_ICON_H}${f.husbands}</span>` : '', f.wives ? `<span class="fg-pill fw">${FG_ICON_W}${f.wives}</span>` : ''].join('');
     const label = `عائلة ${f.name}: ${f.count} ${f.count === 1 ? 'رابط' : 'روابط'} — ${fgSplitText(f)}`;
     return `<button type="button" class="fg-b ${tier}" data-fam="${escapeHtmlLocal(f.key)}" style="left:${X}px;top:${Y}px;width:${D.toFixed(1)}px;height:${D.toFixed(1)}px;--fs:${fs.toFixed(1)}px;--ps:${ps.toFixed(1)}px" title="${escapeHtmlLocal(label)}" aria-label="${escapeHtmlLocal(label)}">
-        <span class="fg-in"><span class="fg-ps">${pills}</span><span class="fg-n">${lines.map(escapeHtmlLocal).join('<br>')}</span><span class="fg-c">${f.count}</span></span>
+        <span class="fg-in"><span class="fg-n">${lines.map(escapeHtmlLocal).join('<br>')}</span><span class="fg-c">${f.count}</span><span class="fg-ps">${pills}</span></span>
       </button>`;
   }).join('');
 }
