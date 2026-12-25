@@ -2000,9 +2000,24 @@ let bizView = 'strip';
 let bizResizeTimer = null;
 let bizLastWidth = 0;
 
+// محرّك الشريط: الحركة بالـ JavaScript (لا CSS) حتى يمكن سحبه باليد وتثبيته
+const bizM = {
+  offset: 0, setW: 0, speed: 40,          // بكسل/ثانية — الاتجاه من اليسار إلى اليمين
+  hover: false, focus: false, held: false, dragging: false,
+  resumeAt: 0, v: 0, raf: 0, last: 0,
+  startX: 0, startOff: 0, lastX: 0, lastT: 0, moved: false, pid: null, suppressClick: false
+};
+
+function bizCountLabel(n) {
+  if (n === 1) return 'علامة واحدة';
+  if (n === 2) return 'علامتان';
+  if (n >= 3 && n <= 10) return n + ' علامات';
+  return n + ' علامة';
+}
+
 function bizItemHtml(b, i) {
   return `<button type="button" class="biz-item" data-biz="${i}" title="${escapeHtmlLocal(b.bizName || '')}">
-      ${safeImgSrc(b.logoURL) ? `<img class="biz-logo" src="${safeImgSrc(b.logoURL)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : `<span class="biz-logo biz-logo-ph" aria-hidden="true">${escapeHtmlLocal((b.bizName || '؟').trim().charAt(0))}</span>`}
+      ${safeImgSrc(b.logoURL) ? `<img class="biz-logo" src="${safeImgSrc(b.logoURL)}" alt="" loading="lazy" draggable="false" onerror="this.style.visibility='hidden'">` : `<span class="biz-logo biz-logo-ph" aria-hidden="true">${escapeHtmlLocal((b.bizName || '؟').trim().charAt(0))}</span>`}
       <span class="biz-name">${escapeHtmlLocal(b.bizName || '')}</span>
       ${b.category ? `<span class="biz-cat">${escapeHtmlLocal(b.category)}</span>` : ''}
     </button>`;
@@ -2011,8 +2026,11 @@ function bizItemHtml(b, i) {
 function renderBusinessGrid() {
   const grid = document.getElementById('biz-grid');
   const toggle = document.getElementById('biz-view-btn');
+  const count = document.getElementById('biz-count');
   if (!grid) return;
   if (toggle) toggle.hidden = true;
+  if (count) { count.hidden = bizList.length === 0; count.textContent = bizCountLabel(bizList.length); }
+  stopBizLoop();
   if (bizList.length === 0) {
     grid.className = 'biz-grid';
     grid.innerHTML = '<div class="biz-empty">لا توجد علامات تجارية مضافة بعد. كن أول من يضيف نشاطه عبر زر «➕ إضافة».</div>';
@@ -2037,8 +2055,10 @@ function layoutBizMarquee() {
   const track = grid.querySelector('.biz-track');
   const set = track && track.querySelector('.biz-set');
   if (!set) return;
+  stopBizLoop();
   track.querySelectorAll('.biz-set.biz-clone').forEach(n => n.remove());
-  grid.classList.remove('is-static', 'is-scroll', 'is-moving');
+  track.style.transform = '';
+  grid.classList.remove('is-static', 'is-scroll', 'is-moving', 'is-dragging');
   bizLastWidth = grid.clientWidth;
   const setW = set.getBoundingClientRect().width;
   const fits = setW <= grid.clientWidth + 1;
@@ -2052,34 +2072,95 @@ function layoutBizMarquee() {
   clone.setAttribute('aria-hidden', 'true');
   clone.querySelectorAll('button').forEach(b => { b.tabIndex = -1; });
   track.appendChild(clone);
-  // سرعة ثابتة تقريباً (~40 بكسل/ث) مهما زاد عدد العلامات
-  track.style.setProperty('--biz-dur', Math.max(14, Math.round(setW / 40)) + 's');
+  bizM.setW = setW;
+  bizM.offset = ((bizM.offset % setW) + setW) % setW;
   grid.classList.add('is-moving');
+  bizApply(track);
+  startBizLoop();
 }
+
+function bizApply(track) {
+  track = track || document.querySelector('#biz-grid .biz-track');
+  if (!track || !bizM.setW) return;
+  bizM.offset = ((bizM.offset % bizM.setW) + bizM.setW) % bizM.setW;   // دوران متصل في الاتجاهين
+  track.style.transform = `translate3d(${bizM.offset}px,0,0)`;
+}
+function bizPaused(now) {
+  return bizM.hover || bizM.focus || bizM.held || bizM.dragging || now < bizM.resumeAt;
+}
+function bizTick(now) {
+  const dt = Math.min(64, now - (bizM.last || now));
+  bizM.last = now;
+  if (!bizM.dragging && Math.abs(bizM.v) > 0.02) {          // اندفاع بعد السحب ثم يتباطأ
+    bizM.offset += bizM.v * dt;
+    bizM.v *= Math.exp(-dt / 250);
+    bizApply();
+  } else if (!bizPaused(now)) {
+    bizM.offset += bizM.speed * dt / 1000;
+    bizApply();
+  }
+  bizM.raf = requestAnimationFrame(bizTick);
+}
+function startBizLoop() { if (!bizM.raf) { bizM.last = 0; bizM.raf = requestAnimationFrame(bizTick); } }
+function stopBizLoop() { if (bizM.raf) cancelAnimationFrame(bizM.raf); bizM.raf = 0; }
 
 function setupBizStrip() {
   const grid = document.getElementById('biz-grid');
   const toggle = document.getElementById('biz-view-btn');
   if (!grid || grid.dataset.wired) return;
   grid.dataset.wired = '1';
+  const moving = () => grid.classList.contains('is-moving');
+
+  // بعد السحب لا نفتح العلامة التي رُفع عنها الإصبع
   grid.addEventListener('click', (e) => {
+    if (bizM.suppressClick) { bizM.suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }
     const el = e.target.closest('[data-biz]');
     if (el) openBizDetails(bizList[parseInt(el.dataset.biz, 10)]);
-  });
-  // اللمس: إيقاف مؤقت أثناء الضغط، ويستأنف بعد ثانيتين
-  let resumeTimer = null;
+  }, true);
+
+  // الضغط = تثبيت، السحب = تحريك باليد (لمس أو فأرة)
   grid.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse') return;
-    clearTimeout(resumeTimer);
-    grid.classList.add('is-paused');
+    if (!moving() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    bizM.held = true; bizM.v = 0; bizM.moved = false; bizM.pid = e.pointerId; bizM.suppressClick = false;
+    bizM.startX = bizM.lastX = e.clientX; bizM.startOff = bizM.offset; bizM.lastT = performance.now();
   });
-  const resume = (e) => {
-    if (e.pointerType === 'mouse') return;
-    clearTimeout(resumeTimer);
-    resumeTimer = setTimeout(() => grid.classList.remove('is-paused'), 2000);
+  grid.addEventListener('pointermove', (e) => {
+    if (!bizM.held || e.pointerId !== bizM.pid) return;
+    const dx = e.clientX - bizM.startX;
+    if (!bizM.moved && Math.abs(dx) > 6) {
+      bizM.moved = true; bizM.dragging = true;
+      grid.classList.add('is-dragging');
+      try { grid.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    if (!bizM.dragging) return;
+    const now = performance.now(), dt = Math.max(1, now - bizM.lastT);
+    bizM.v = 0.8 * ((e.clientX - bizM.lastX) / dt) + 0.2 * bizM.v;
+    bizM.lastX = e.clientX; bizM.lastT = now;
+    bizM.offset = bizM.startOff + dx;
+    bizApply();
+  });
+  const release = (e) => {
+    if (!bizM.held || (e && e.pointerId !== bizM.pid)) return;
+    if (bizM.dragging) {
+      bizM.suppressClick = true;
+      setTimeout(() => { bizM.suppressClick = false; }, 400);
+      if (performance.now() - bizM.lastT > 120) bizM.v = 0;   // توقف قبل الإفلات = بلا اندفاع
+      bizM.v = Math.max(-3, Math.min(3, bizM.v));
+    } else bizM.v = 0;
+    bizM.held = false; bizM.dragging = false; bizM.pid = null;
+    grid.classList.remove('is-dragging');
+    bizM.resumeAt = performance.now() + 2000;                 // يستأنف بعد ثانيتين من رفع اليد
   };
-  grid.addEventListener('pointerup', resume);
-  grid.addEventListener('pointercancel', resume);
+  grid.addEventListener('pointerup', release);
+  grid.addEventListener('pointercancel', release);
+  grid.addEventListener('lostpointercapture', release);
+  // الفأرة فوقه أو التنقل بلوحة المفاتيح = إيقاف مؤقت
+  grid.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') bizM.hover = true; });
+  grid.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { bizM.hover = false; if (!bizM.dragging) release(e); } });
+  grid.addEventListener('focusin', () => { bizM.focus = true; });
+  grid.addEventListener('focusout', () => { bizM.focus = false; });
+  grid.addEventListener('dragstart', (e) => e.preventDefault());
+
   if (toggle) toggle.addEventListener('click', () => {
     bizView = bizView === 'all' ? 'strip' : 'all';
     renderBusinessGrid();

@@ -19,7 +19,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="عائلة الماجد">
 
-<link rel="stylesheet" href="style.css?v=138">
+<link rel="stylesheet" href="style.css?v=139">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
 </head>
@@ -104,10 +104,11 @@
           <span class="stat-icon biz"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-1.5 11.5a1 1 0 0 1-1 .5H5.5a1 1 0 0 1-1-.5L3 9z"/><path d="M8 9V6a4 4 0 0 1 8 0v3"/></svg></span>
           <div>
             <div class="families-title">العلامات التجارية لأبناء العائلة</div>
-            <div class="families-sub">أنشطة ومشاريع أبناء العائلة — اضغط على أي علامة لعرض تفاصيلها</div>
+            <div class="families-sub">أنشطة ومشاريع أبناء العائلة — اسحب الشريط بيدك، واضغط على أي علامة لعرض تفاصيلها</div>
           </div>
         </div>
         <div class="biz-head-actions">
+          <span class="biz-count" id="biz-count" hidden></span>
           <button type="button" class="btn btn-secondary btn-sm" id="biz-view-btn" hidden>▦ عرض الكل</button>
           <button type="button" class="btn btn-primary btn-sm" id="biz-add-btn">➕ إضافة</button>
         </div>
@@ -525,7 +526,7 @@
 <script src="firebase-config.js?v=7"></script>
 <script src="bizextras.js?v=2"></script>
 <script src="relationship.js?v=7"></script>
-<script src="app.js?v=89"></script>
+<script src="app.js?v=90"></script>
 
 <!-- زر تثبيت التطبيق -->
 <script>

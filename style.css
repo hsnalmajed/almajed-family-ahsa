@@ -477,7 +477,8 @@ header.site-header .prepared-by .pb-admin svg { width: 17px; height: 17px; }
 button.biz-item { font: inherit; color: inherit; display: block; width: 100%; }
 button.biz-item .biz-name { display: block; }
 button.biz-item:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.biz-head-actions { display: flex; gap: 8px; align-items: center; }
+.biz-head-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.biz-count { font-size: .8rem; font-weight: 800; color: var(--gold-dark); background: var(--gold-light); border: 1px solid var(--accent); border-radius: 999px; padding: 4px 11px; white-space: nowrap; }
 .biz-head-actions [hidden] { display: none !important; }
 /* الشريط المتحرك */
 .biz-marquee { overflow: hidden; position: relative; padding: 6px 4px 8px; }
@@ -491,13 +492,13 @@ button.biz-item:focus-visible { outline: 3px solid var(--accent); outline-offset
 .biz-marquee.is-moving {
   -webkit-mask-image: linear-gradient(to left, transparent 0, #000 5%, #000 95%, transparent 100%);
           mask-image: linear-gradient(to left, transparent 0, #000 5%, #000 95%, transparent 100%);
+  touch-action: pan-y;               /* السحب الأفقي للشريط، والعمودي لتمرير الصفحة */
+  cursor: grab; -webkit-user-select: none; user-select: none;
 }
-/* الاتجاه من اليسار إلى اليمين ليتوافق مع القراءة العربية */
-.biz-marquee.is-moving .biz-track { animation: bizMarquee var(--biz-dur, 30s) linear infinite; }
-.biz-marquee.is-moving:focus-within .biz-track,
-.biz-marquee.is-moving.is-paused .biz-track { animation-play-state: paused; }
-@media (hover: hover) { .biz-marquee.is-moving:hover .biz-track { animation-play-state: paused; } }
-@keyframes bizMarquee { from { transform: translateX(0); } to { transform: translateX(50%); } }
+.biz-marquee.is-moving .biz-track { will-change: transform; }
+.biz-marquee.is-dragging { cursor: grabbing; }
+.biz-marquee.is-dragging .biz-item { pointer-events: none; }
+.biz-marquee.is-moving .biz-item:hover { transform: none; }
 @media (max-width: 600px) { .biz-marquee .biz-item { width: 120px; } .biz-marquee .biz-logo { height: 80px; } }
 /* قائمة مجال النشاط القابلة للبحث */
 .cat-combo { position: relative; }
