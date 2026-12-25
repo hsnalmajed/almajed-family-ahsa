@@ -2991,7 +2991,7 @@ a.rw-wa { text-decoration: none; text-align: center; }
 .fg-b:hover, .fg-b:focus-visible { transform: translate(-50%, -50%) scale(1.07); z-index: 5; }
 .fg-b:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .fg-in { display: grid; justify-items: center; gap: 1px; padding: 0 6px; max-width: 92%; }
-.fg-n { font-weight: 800; font-size: var(--fs); line-height: 1.15; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.fg-n { font-weight: 800; font-size: var(--fs); line-height: 1.12; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .fg-c { font-weight: 800; font-size: calc(var(--fs) * .95); line-height: 1.1; font-variant-numeric: tabular-nums; }
 .fg-ps { display: flex; gap: 3px; justify-content: center; margin-top: 2px; }
 .fg-pill { display: inline-flex; align-items: center; gap: 1px; font-size: var(--ps, .72rem); font-weight: 800; line-height: 1; padding: 2px 5px 2px 4px; border-radius: 999px;

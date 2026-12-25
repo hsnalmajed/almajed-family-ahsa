@@ -200,6 +200,19 @@ function renderRelatedFamilies() {
   drawFamilyGalaxy();
 }
 
+// يقسم الاسم متعدد الكلمات على سطرين متوازنين
+function fgNameLines(name) {
+  const w = String(name).trim().split(/\s+/);
+  if (w.length < 2 || name.length <= 8) return [name];
+  let best = null;
+  for (let i = 1; i < w.length; i++) {
+    const a = w.slice(0, i).join(' '), b = w.slice(i).join(' ');
+    const m = Math.max(a.length, b.length);
+    if (!best || m < best.m) best = { m, lines: [a, b] };
+  }
+  return best.lines;
+}
+
 function fgSplitText(f) {
   return [f.wives ? `عائلة الزوجة ${f.wives}` : '', f.husbands ? `عائلة الزوج ${f.husbands}` : ''].filter(Boolean).join(' · ');
 }
@@ -277,12 +290,15 @@ function drawFamilyGalaxy() {
       return `<div class="fg-core" style="left:${X}px;top:${Y}px;width:${cd}px;height:${cd}px"><img src="logo-header.webp?v=1" alt="عائلة الماجد"></div>`;
     }
     const f = p.f, tier = p.i === 0 ? 't1' : p.i < 4 ? 't2' : p.i < 10 ? 't3' : 't4';
-    const fs = Math.max(10.5, Math.min(18, D / 6.4));
+    // الأسماء الطويلة (مثل «سادة الصالح السلمان») تُقسم على سطرين ويصغر الخط ليتسع داخل الدائرة
+    const lines = fgNameLines(f.name);
+    const longest = Math.max(...lines.map(x => x.length));
+    const fs = Math.max(9.5, Math.min(18, D / 6.4, (D * (lines.length > 1 ? 0.74 : 0.8)) / (longest * 0.56)));
     const ps = Math.max(9.5, Math.min(13, D / 9.5));
     const pills = [f.wives ? `<span class="fg-pill fw">${FG_ICON_W}${f.wives}</span>` : '', f.husbands ? `<span class="fg-pill fh">${FG_ICON_H}${f.husbands}</span>` : ''].join('');
     const label = `عائلة ${f.name}: ${f.count} ${f.count === 1 ? 'رابط' : 'روابط'} — ${fgSplitText(f)}`;
     return `<button type="button" class="fg-b ${tier}" data-fam="${escapeHtmlLocal(f.key)}" style="left:${X}px;top:${Y}px;width:${D.toFixed(1)}px;height:${D.toFixed(1)}px;--fs:${fs.toFixed(1)}px;--ps:${ps.toFixed(1)}px" title="${escapeHtmlLocal(label)}" aria-label="${escapeHtmlLocal(label)}">
-        <span class="fg-in"><span class="fg-n">${escapeHtmlLocal(f.name)}</span><span class="fg-c">${f.count}</span><span class="fg-ps">${pills}</span></span>
+        <span class="fg-in"><span class="fg-n">${lines.map(escapeHtmlLocal).join('<br>')}</span><span class="fg-c">${f.count}</span><span class="fg-ps">${pills}</span></span>
       </button>`;
   }).join('');
 }
